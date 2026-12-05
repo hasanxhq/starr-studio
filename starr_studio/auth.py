@@ -142,6 +142,26 @@ def is_local(client_host: str | None, proxied: bool) -> bool:
     return address.is_loopback or address.is_private or address.is_link_local
 
 
+LOCAL_NAME_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal", ".localhost")
+
+
+def local_host_name(host: str | None) -> bool:
+    """A Host header a DNS-rebinding page can't send: an IP address, localhost, or a name with no public suffix.
+
+    A hostile site can point its own domain at Studio's LAN address, so the browser sends its Host. A missing Host is
+    not a browser.
+    """
+    if not host:
+        return True
+    name = (urlsplit(f"//{host}").hostname or "").rstrip(".")
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        pass
+    return bool(name) and ("." not in name or name.endswith(LOCAL_NAME_SUFFIXES))
+
+
 @dataclass
 class Caller:
     """What one request brings, as AuthMiddleware sees it."""
@@ -180,8 +200,12 @@ class Caller:
 
     @property
     def local(self) -> bool:
-        """Local for sign-in: network-local, and only when STUDIO_ALLOW_LOCAL is on."""
-        return self.allow_local and is_local(*reverse_proxy.visitor(self.client_host, self.headers, self.trusted))
+        """Local for sign-in: network-local, reached by a local name, and only when STUDIO_ALLOW_LOCAL is on."""
+        return (
+            self.allow_local
+            and is_local(*reverse_proxy.visitor(self.client_host, self.headers, self.trusted))
+            and local_host_name(self.header(b"host"))
+        )
 
     @property
     def cookie(self) -> str | None:
