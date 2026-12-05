@@ -14,8 +14,11 @@ KEEP = 30
 MANIFEST = "manifest.json"
 
 
-def take_backup(backup_root: Path, base: Path, paths: list[Path], reason: str) -> Path:
-    """Copy the current versions of ``paths`` (all under ``base``) into a new backup and return its folder."""
+def take_backup(backup_root: Path, base: Path, paths: list[Path], reason: str, keep_also: Path | None = None) -> Path:
+    """Copy the current versions of ``paths`` (all under ``base``) into a new backup and return its folder.
+
+    ``keep_also`` is a backup pruning must not delete: the one being restored.
+    """
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
     folder = backup_root / stamp
     folder.mkdir(parents=True)
@@ -31,13 +34,14 @@ def take_backup(backup_root: Path, base: Path, paths: list[Path], reason: str) -
             absent.append(relative)
     manifest = {"created": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "reason": reason, "files": saved, "new_files": absent}
     (folder / MANIFEST).write_text(json.dumps(manifest, indent=2))
-    prune(backup_root)
+    prune(backup_root, skip=keep_also)
     return folder
 
 
-def prune(backup_root: Path, keep: int = KEEP) -> None:
+def prune(backup_root: Path, keep: int = KEEP, skip: Path | None = None) -> None:
     for folder in sorted(_folders(backup_root))[:-keep]:
-        shutil.rmtree(folder, ignore_errors=True)
+        if skip is None or folder.resolve() != skip.resolve():
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def _folders(backup_root: Path) -> list[Path]:
