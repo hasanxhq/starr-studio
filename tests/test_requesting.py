@@ -15,6 +15,7 @@ from starr_studio.crypto import SecretBox
 from starr_studio.db import open_database
 from starr_studio.plex_library import PlexServer
 from starr_studio.requesting import (
+    CancelFailed,
     Item,
     RequestOutcome,
     RequestService,
@@ -843,6 +844,31 @@ async def test_cancel_request(env):
     # Cancel row 3 raises ValueError
     with pytest.raises(ValueError, match="Can't cancel"):
         await service.cancel(3, T0)
+
+
+@pytest.mark.anyio
+async def test_cancel_keeps_the_request_when_the_app_does_not_answer(env):
+    """If Radarr can't unmonitor the movie it still downloads, so the request must not say cancelled."""
+    service, mock, db, box, config, client = env
+    mock.radarr_movies[10] = {"id": 10, "monitored": True}
+    db.execute(
+        """
+        INSERT INTO requests (id, item, media, title, library, via, external_id, status, requested_at, updated_at)
+        VALUES (1, 'tmdb-movie:10', 'movie', 'M10', 'Movies', 'radarr', '10', 'downloading', '2026-11-05T12:00:00Z', '2026-11-05T12:00:00Z'),
+               (2, 'tmdb-movie:11', 'movie', 'M11', 'Movies', 'radarr', '11', 'requested', '2026-11-05T12:00:00Z', '2026-11-05T12:00:00Z')
+        """
+    )
+    db.commit()
+    real = mock.handle
+    mock.handle = lambda request: httpx.Response(503) if request.url.path.startswith("/api/v3/movie/") else real(request)
+    with pytest.raises(CancelFailed, match="Radarr didn't stop it"):
+        await service.cancel(1, T0)
+    assert db.execute("SELECT status FROM requests WHERE id = 1").fetchone()["status"] == "downloading"
+    assert mock.radarr_movies[10]["monitored"] is True
+
+    # A movie Radarr no longer has (404) can't download, so cancelling it works.
+    mock.handle = real
+    assert (await service.cancel(2, T0))["status"] == "cancelled"
 
 
 @pytest.mark.anyio
