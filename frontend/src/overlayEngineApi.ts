@@ -73,7 +73,7 @@ export type SceneBox = [number, number, number, number];
 /** One title in the editor: its SVG (each element in <g data-path="elements.1.children.0">) and each drawn element's
  *  box by path. An element the style hides on this title has no box. error: Plex couldn't be read for this title. */
 export type SceneItem =
-  | { rating_key: string; title: string; year: number | null; thumb: string; svg: string; boxes: Record<string, SceneBox>; error?: undefined }
+  | { rating_key: string; title: string; year: number | null; thumb: string; svg: string; boxes: Record<string, SceneBox>; original: boolean; error?: undefined }
   | { rating_key: string; error: string };
 
 export type SceneBody = { library: string; rating_keys: string[]; style?: string; yaml?: string; values?: Record<string, unknown> };
@@ -116,6 +116,8 @@ export const overlayEngine = {
   /** The editor's scene for 1–12 titles (see SceneItem). */
   scene: (body: SceneBody) => request<{ items: SceneItem[] }>("POST", `${BASE}/scene`, body),
   /** Up to count (≤ 12) varied titles to try a style on; traits say what kind each is, e.g. "resolution:4K", "rt:no". */
+  /** The untouched poster /preview draws on (WebP); use it for a scene item whose original is true. */
+  originalUrl: (library: string, ratingKey: string) => `${urlBase}/api/v1${BASE}/libraries/${enc(library)}/original/${enc(ratingKey)}`,
   samples: (library: string, count = 12) => request<{ items: Sample[] }>("GET", `${BASE}/libraries/${enc(library)}/samples?count=${count}`),
   apply: (body: ApplyBody) => request<OutcomeList>("POST", `${BASE}/apply`, body),
   restore: (library: string, ratingKeys: string[], dryRun = true) =>

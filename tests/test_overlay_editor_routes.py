@@ -1,6 +1,11 @@
 """Phase 4's editor API: POST /scene (tagged SVG and boxes per title) and GET /libraries/{library}/samples."""
 
-from fakeplex import FakePlex
+from io import BytesIO
+
+from fakeplex import FakePlex, overlay_poster
+from PIL import Image
+
+from starr_studio.overlay_engine.originals import OriginalsStore
 
 from starr_studio.overlay_engine.facts import TitleFacts
 from starr_studio.overlay_engine_routes import POSTER_HREF, pick_samples
@@ -39,6 +44,38 @@ def test_scene_says_what_is_wrong(tmp_path):
         assert client.post(url, json={"library": "Movies", "rating_keys": ["4635"], "yaml": "studio_style: 1\nname: x\n"}).status_code == 422
         assert client.post(url, json={"library": "Movies", "rating_keys": [str(n) for n in range(13)], "yaml": DOT}).status_code == 422
         assert client.post(url, json={"library": "Nope", "rating_keys": ["4635"], "yaml": DOT}).status_code == 404
+
+
+def test_scene_draws_on_the_poster_preview_uses(tmp_path):
+    """original: Studio's kept original while Plex shows Studio's poster, else Kometa's backup, else Plex's own."""
+    client, config = make_client(tmp_path, fake_plex=FakePlex())
+
+    def originals():
+        items = client.post("/api/v1/overlay-engine/scene", json={"library": "Movies", "rating_keys": ["4635", "8586"], "yaml": DOT}).json()["items"]
+        return [item["original"] for item in items]
+
+    def colour(rating_key):
+        response = client.get(f"/api/v1/overlay-engine/libraries/Movies/original/{rating_key}")
+        assert response.status_code == 200, response.text
+        return Image.open(BytesIO(response.content)).convert("RGB").getpixel((50, 50))
+
+    with client:
+        assert originals() == [False, False]
+        assert client.get("/api/v1/overlay-engine/libraries/Movies/original/4635").status_code == 404
+        backups = config / "overlays" / "Movies Original Posters"
+        backups.mkdir(parents=True, exist_ok=True)
+        (backups / "4635.jpg").write_bytes(overlay_poster((200, 30, 30)))
+        (backups / "8586.jpg").write_bytes(overlay_poster((200, 30, 30)))
+        OriginalsStore(config / ".studio" / "overlay-engine" / "originals").add("8586", overlay_poster((30, 200, 30)))
+        client.app.state.db.execute(
+            "INSERT INTO overlay_applied (rating_key, library_key, title, original_sha256, uploaded_sha256, "
+            "plex_thumb, fingerprint, style, applied_at, restored_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("8586", "1", "Moonlight", "a" * 64, "b" * 64, None, "fp", "modern-streaming", 1, None, 1),
+        )
+        assert originals() == [True, True]
+        assert colour("4635")[0] > 150  # Kometa's backup
+        assert colour("8586")[1] > 150  # Studio's kept original: Plex shows Studio's poster, and Kometa's backup is older
+        assert client.get("/api/v1/overlay-engine/libraries/Nope/original/4635").status_code == 404
 
 
 def test_samples_route(tmp_path):
