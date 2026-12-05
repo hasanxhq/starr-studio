@@ -33,6 +33,7 @@ function SampleTile({
   selected: boolean;
   onSelect: () => void;
 }) {
+  const { library } = useEditor();
   const traits = sample.traits.map((t) => TRAIT_LABELS[t]).filter((label): label is string => Boolean(label));
 
   return (
@@ -50,7 +51,7 @@ function SampleTile({
         ) : scene ? (
           <span
             className="pointer-events-none block h-full w-full [&>svg]:block [&>svg]:h-full [&>svg]:w-full"
-            dangerouslySetInnerHTML={{ __html: sceneMarkup(scene.svg, scene.thumb) }}
+            dangerouslySetInnerHTML={{ __html: sceneMarkup(library, scene) }}
           />
         ) : (
           <span className="flex h-full w-full items-center justify-center text-xs text-muted">Loading…</span>

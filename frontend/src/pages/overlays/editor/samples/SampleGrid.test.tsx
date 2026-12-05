@@ -43,10 +43,10 @@ const SAMPLES: Sample[] = [
 ];
 
 const SCENES: Record<string, SceneItem> = {
-  "1": { rating_key: "1", title: "Heat", year: 1995, thumb: "/library/metadata/1/thumb/5", svg: makeSvg("Heat"), boxes: { "elements.0": [0, 0, 10, 10] } },
-  "2": { rating_key: "2", title: "Arrival", year: 2016, thumb: "/library/metadata/2/thumb/8", svg: makeSvg("Arrival"), boxes: { "elements.0": [0, 0, 10, 10] } },
-  "3": { rating_key: "3", title: "Oldboy", year: 2003, thumb: "/library/metadata/3/thumb/9", svg: makeSvg("Oldboy"), boxes: { "elements.0": [0, 0, 10, 10] } },
-  "99": { rating_key: "99", title: "Alien", year: 1979, thumb: "/library/metadata/99/thumb/4", svg: makeSvg("Alien"), boxes: { "elements.0": [0, 0, 10, 10] } },
+  "1": { rating_key: "1", title: "Heat", year: 1995, thumb: "/library/metadata/1/thumb/5", svg: makeSvg("Heat"), original: false, boxes: { "elements.0": [0, 0, 10, 10] } },
+  "2": { rating_key: "2", title: "Arrival", year: 2016, thumb: "/library/metadata/2/thumb/8", svg: makeSvg("Arrival"), original: false, boxes: { "elements.0": [0, 0, 10, 10] } },
+  "3": { rating_key: "3", title: "Oldboy", year: 2003, thumb: "/library/metadata/3/thumb/9", svg: makeSvg("Oldboy"), original: false, boxes: { "elements.0": [0, 0, 10, 10] } },
+  "99": { rating_key: "99", title: "Alien", year: 1979, thumb: "/library/metadata/99/thumb/4", svg: makeSvg("Alien"), original: false, boxes: { "elements.0": [0, 0, 10, 10] } },
 };
 
 const ALIEN_POSTER: GalleryPoster = {

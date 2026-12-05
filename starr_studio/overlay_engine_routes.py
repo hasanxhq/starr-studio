@@ -11,7 +11,9 @@ Preview and apply take a style id, a whole style file, or neither, which means t
 
 Phase 4: the editor. POST /scene gives the editor's SVG for up to 12 titles: each element wrapped in
 <g data-path="elements.1.children.0"> (its place in the style file) with its box, and the poster's href left as
-POSTER_HREF for the browser to replace with its own poster URL. GET /libraries/{library}/samples picks varied titles.
+POSTER_HREF for the browser to replace with its own poster URL. original says the browser should use
+GET /libraries/{library}/original/{rating_key} (the poster /preview draws on) instead of Plex's current poster.
+GET /libraries/{library}/samples picks varied titles.
 """
 
 import asyncio
@@ -21,7 +23,7 @@ from dataclasses import asdict
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
 from .overlay_engine.apply import Context, apply as apply_titles, restore as restore_titles, studio_posters
@@ -34,7 +36,7 @@ from .overlay_engine.rules import resolve
 from .overlay_engine.share import MAX_BODY, export_zip, read_upload
 from .overlay_engine.style import Style, StyleError, load_style
 from .overlay_engine.styles_store import STYLE_ID, StyleStore, library_style, set_library_style, style_schema
-from .overlay_originals import find_backup
+from .overlay_originals import find_backup, get_or_create_original
 from .overlays_routes import _library, backup_folder
 from .plex_routes import _plex_read, kometa_plex
 from .services import AppSettings
@@ -80,6 +82,16 @@ def _load_style(
     except (StyleError, ValueError) as error:
         raise HTTPException(422, str(error)) from None
     return loaded, style if style is not None else loaded.name, values
+
+
+def _untouched(settings: Settings, library: str, rating_key: str, ours: set[str]):
+    """The poster with no overlays on it, or None when Plex's current one is: Studio's kept original while Plex shows
+    Studio's poster (ours: studio_posters()), else Kometa's backup."""
+    if rating_key in ours:
+        kept = OriginalsStore(settings.data_dir / "overlay-engine" / "originals").current(rating_key)
+        if kept is not None:
+            return kept.path
+    return find_backup(backup_folder(settings.kometa_config, library), rating_key)
 
 
 def _thumb(facts: TitleFacts) -> str:
@@ -189,7 +201,7 @@ async def preview(body: PreviewRequest, request: Request, settings: AppSettings)
     facts = await _plex_read(title_facts(server, request.app.state.db, body.rating_key, force=body.refresh))
     backup = None
     if body.library:
-        backup = find_backup(backup_folder(settings.kometa_config, body.library), body.rating_key)
+        backup = _untouched(settings, body.library, body.rating_key, set(studio_posters(request.app.state.db)))
     if backup:
         poster, source = backup.read_bytes(), "original"
     else:
@@ -348,6 +360,7 @@ async def scene(body: SceneRequest, request: Request, settings: AppSettings) -> 
     _library(settings, body.library)
     style, _, values = _load_style(settings, request, body.style, body.yaml, body.values, body.library)
     server = kometa_plex(settings, request.app.state.http)
+    ours = set(studio_posters(request.app.state.db))
     items = []
     for rating_key in body.rating_keys:
         try:
@@ -360,8 +373,22 @@ async def scene(body: SceneRequest, request: Request, settings: AppSettings) -> 
             svg = scene_svg(resolve(style, facts, values), POSTER_HREF, boxes)
         except ValueError as error:  # a style's raw svg that isn't allowed
             raise HTTPException(422, str(error)) from None
-        items.append({"rating_key": rating_key, "title": facts.title, "year": facts.year, "thumb": _thumb(facts), "svg": svg, "boxes": boxes})
+        items.append({"rating_key": rating_key, "title": facts.title, "year": facts.year, "thumb": _thumb(facts), "svg": svg, "boxes": boxes,
+                      "original": _untouched(settings, body.library, rating_key, ours) is not None})
     return {"items": items}
+
+
+@router.get("/libraries/{library}/original/{rating_key}")
+async def original(library: str, rating_key: Annotated[str, Path(pattern=r"^[0-9]+$")], request: Request,
+                   settings: AppSettings) -> FileResponse:
+    """The poster /preview draws on, as WebP for the editor's draft; 404 when Plex's current poster is that one."""
+    _library(settings, library)
+    source = _untouched(settings, library, rating_key, set(studio_posters(request.app.state.db)))
+    if source is None:
+        raise HTTPException(404, "No untouched poster kept: Plex's poster is the original")
+    cached = await get_or_create_original(settings.data_dir / "overlay-originals", source, library, rating_key)
+    # no-cache: same URL when the original changes, so revalidate (FileResponse sends ETag and Last-Modified)
+    return FileResponse(cached, media_type="image/webp", headers={"Cache-Control": "no-cache"})
 
 
 def _traits(facts: TitleFacts, now: float) -> set[str]:

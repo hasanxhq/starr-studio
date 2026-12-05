@@ -1,11 +1,17 @@
 // Turning a SceneItem's SVG into markup the page can show.
 
 import { api } from "../../../../api";
-import { POSTER_HREF } from "../../../../overlayEngineApi";
+import { overlayEngine, POSTER_HREF, type SceneItem } from "../../../../overlayEngineApi";
 
 const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
-/** The scene's SVG with the title's poster (from Plex, through Studio) where the server left POSTER_HREF. */
-export function sceneMarkup(svg: string, thumb: string): string {
-  return svg.split(POSTER_HREF).join(escapeAttr(api.plexLibraries.imageUrl(thumb, 1000, 1500)));
+type Drawn = Extract<SceneItem, { svg: string }>;
+
+/** The scene's SVG with the poster /preview draws on (the untouched original if Studio has one, else Plex's) where
+ * the server left POSTER_HREF, so the draft matches the exact render. */
+export function sceneMarkup(library: string, item: Drawn): string {
+  const href = item.original
+    ? overlayEngine.originalUrl(library, item.rating_key)
+    : api.plexLibraries.imageUrl(item.thumb, 1000, 1500);
+  return item.svg.split(POSTER_HREF).join(escapeAttr(href));
 }

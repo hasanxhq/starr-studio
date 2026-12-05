@@ -67,7 +67,7 @@ function useExactRender(busy: boolean): string | null {
 }
 
 function Stage({ scene }: { scene: Scene }) {
-  const { text, edit, settledText, selection, select, readOnly } = useEditor();
+  const { text, edit, settledText, selection, select, readOnly, library } = useEditor();
   const frame = useRef<HTMLDivElement>(null);
   const guides = useRef<Record<"x" | "y", HTMLDivElement | null>>({ x: null, y: null });
   const drag = useRef<Drag | null>(null);
@@ -76,7 +76,7 @@ function Stage({ scene }: { scene: Scene }) {
   const edits = useRef(0);
   const [dragging, setDragging] = useState(false);
   const exact = useExactRender(dragging);
-  const markup = useMemo(() => sceneMarkup(scene.svg, scene.thumb), [scene.svg, scene.thumb]);
+  const markup = useMemo(() => sceneMarkup(library, scene), [library, scene]);
   const { boxes } = scene;
 
   const reset = () => {
