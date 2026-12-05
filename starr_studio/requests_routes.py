@@ -19,6 +19,7 @@ from .config_sections import read_document, save_section
 from .db import delete_setting
 from .plex_library import PlexNotFound
 from .requesting import (
+    CancelFailed,
     REQUESTS_SEERR,
     SEERR_CARRY,
     SEERR_LOGIN,
@@ -233,3 +234,5 @@ async def cancel_request(row_id: int, service: ServiceDep) -> dict:
         raise HTTPException(404, f"Request {row_id} not found") from None
     except ValueError as e:
         raise HTTPException(409, str(e)) from None
+    except CancelFailed as e:
+        raise HTTPException(502, str(e)) from None

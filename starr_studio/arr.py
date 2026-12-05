@@ -105,7 +105,9 @@ LIBRARY_TYPES_TTL = 600.0
 
 
 class ArrProblem(Exception):
-    pass
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status  # the app's HTTP status, when it answered with an error
 
 
 @dataclass
@@ -184,7 +186,7 @@ async def _request(
                     detail = f": {msg}"
         except Exception:
             pass
-        raise ArrProblem(f"It answered HTTP {response.status_code}{detail}")
+        raise ArrProblem(f"It answered HTTP {response.status_code}{detail}", response.status_code)
     if response.status_code == 204 or not response.content:
         return None
     try:
