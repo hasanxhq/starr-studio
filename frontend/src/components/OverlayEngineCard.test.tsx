@@ -41,6 +41,7 @@ describe("OverlayEngineCard", () => {
     const dialog = screen.getByRole("dialog", { name: "Switch overlays to Starr Studio?" });
     expect(dialog).toHaveTextContent("Every poster goes back to its original until you apply a Starr Studio style");
     expect(dialog).toHaveTextContent("Kometa runs once now to take its overlays off Movies");
+    expect(dialog).toHaveTextContent("Kometa runs no overlays at all");
     fireEvent.click(within(dialog).getByRole("button", { name: "Switch to Starr Studio" }));
     await waitFor(() => expect(calls.find((c) => c.route === "POST /overlay-engine/engine")?.body).toEqual({ engine: "studio" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Putting Starr Studio's posters back");
