@@ -62,6 +62,9 @@ async def after_imports(passes: Passes, kind: str, records: list[dict[str, Any]]
         if parse_utc(first) < cutoff:
             log.info("Gave up waiting for %s in Plex after import (%s)", key, first)
             pending.pop(key, None)
+    if not pending or not drawn(passes.db):  # nothing to look for: an idle import poll leaves Plex alone
+        set_setting(passes.db, PENDING, pending if drawn(passes.db) else {})
+        return
     try:
         server = passes.plex()
         libraries = {lib.key: lib for lib in await server.libraries()}
