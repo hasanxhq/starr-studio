@@ -23,6 +23,7 @@ function Warning({ target, status }: { target: EngineName; status: EngineStatus 
             Kometa runs once now to take its overlays off {libraries}. Its overlay settings are kept, so switching back brings them back.
           </p>
         )}
+        <p>While Starr Studio draws, Kometa runs no overlays at all, and Kometa's overlay schedules are paused until you switch back.</p>
       </>
     );
   }

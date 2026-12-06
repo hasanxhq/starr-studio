@@ -32,6 +32,7 @@ from .config_routes import Writer, _write_call
 from .config_sections import read_section, save_section
 from .kometa_command import RunRequest
 from .kometa_files import ConfigReader
+from .overlay_engine import switch as engine_switch
 from .overlay_originals import BAD_FILENAME, find_backup, get_or_create_original
 from .plex_routes import kometa_plex
 from .services import AppSettings
@@ -141,6 +142,12 @@ async def overview(request: Request, settings: AppSettings) -> dict:
     return {"libraries": found}
 
 
+def _kometa_draws(request: Request) -> None:
+    """Kometa's overlay actions only while Kometa is the engine (Settings → General)."""
+    if engine_switch.engine(request.app.state.db) == "studio":
+        raise HTTPException(409, engine_switch.REFUSED)
+
+
 def _library(settings: Settings, name: str) -> dict:
     libraries = read_section(settings.kometa_config, "libraries") or {}
     if name not in libraries:
@@ -155,6 +162,7 @@ def _queue(request: Request, library: str) -> dict:
 
 @router.post("/{name}/apply")
 async def apply(name: str, request: Request, settings: AppSettings) -> dict:
+    _kometa_draws(request)
     _library(settings, name)
     return _queue(request, name)
 
@@ -162,6 +170,7 @@ async def apply(name: str, request: Request, settings: AppSettings) -> dict:
 @router.post("/{name}/off")
 async def turn_off(name: str, request: Request, settings: AppSettings, writer: Writer) -> dict:
     """Kometa takes its overlays off this library (and draws none until they're turned on again)."""
+    _kometa_draws(request)
     _library(settings, name)
     backup = _backup(backup_folder(settings.kometa_config, name))
     if not backup or not backup["posters"]:
@@ -172,6 +181,7 @@ async def turn_off(name: str, request: Request, settings: AppSettings, writer: W
 
 @router.post("/{name}/on")
 async def turn_on(name: str, request: Request, settings: AppSettings, writer: Writer) -> dict:
+    _kometa_draws(request)
     _library(settings, name)
     await _write_call(save_section(writer, ("libraries", name), {"remove_overlays": None}, f"Turned Kometa's overlays on for {name} on the Overlays page"))
     return _queue(request, name)
