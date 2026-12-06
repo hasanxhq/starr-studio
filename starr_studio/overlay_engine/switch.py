@@ -74,6 +74,7 @@ class EngineSwitch:
         self.http = http
         self.plex = plex  # () -> PlexServer, Kometa's Plex
         self._task: asyncio.Task | None = None
+        self.passes = None  # Passes: a switch waits for a running pass
 
     def recover(self) -> None:
         """A switch cut off by a restart while restoring: say so, so it can be started again."""
@@ -103,6 +104,9 @@ class EngineSwitch:
         """Start (or start again) switching to ``target``; also puts leftover Studio posters back when ``target`` is the current engine."""
         if self.busy:
             raise ValueError("A switch is already under way")
+        if self.passes is not None and (self.passes.current or self.passes.waiting):
+            working = self.passes.current or self.passes.waiting[0]
+            raise ValueError(f"Wait for the overlay pass on {working.library} to finish")
         current = state(self.db)
         if current["switching_to"] and current["switching_to"] != target and current["step"] == "kometa_run" and not current["error"]:
             raise ValueError("Wait for Kometa's run to finish the switch first")

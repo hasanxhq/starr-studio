@@ -94,8 +94,26 @@ export type EngineStatus = {
   studio_posters: number; // titles that carry Studio's poster now
 };
 
+export type PassAction = "apply" | "redraw" | "restore";
+export type PassInfo = {
+  library: string;
+  action: PassAction; // apply: draw what changed; redraw: every title again; restore: originals back
+  reason: string; // "Apply to library", "Radarr imported 2 titles", "Nightly check" …
+  titles: number | null; // titles asked for; null = the whole library
+  total: number; // titles in this pass, once it started
+  done: number;
+  counts: Record<string, number>; // outcomes by kind: draw, redraw, replaced, skip, excluded, restore, unchanged, error
+  errors: string[]; // up to 5 "Title: message"
+  started_at: number | null; // Unix seconds
+  finished_at: number | null;
+  error: string | null; // the whole pass failed
+};
+export type PassesStatus = { drawn: string[]; current: PassInfo | null; waiting: PassInfo[]; last: Record<string, PassInfo> };
+
 export const overlayEngine = {
   engine: () => request<EngineStatus>("GET", `${BASE}/engine`),
+  passes: () => request<PassesStatus>("GET", `${BASE}/passes`),
+  startPass: (library: string, action: PassAction) => request<PassesStatus>("POST", `${BASE}/libraries/${enc(library)}/pass`, { action }),
   switchEngine: (engine: EngineName) => request<EngineStatus>("POST", `${BASE}/engine`, { engine }),
   schema: () => request<Record<string, unknown>>("GET", `${BASE}/style-schema`),
   styles: {
