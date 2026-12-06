@@ -20,12 +20,13 @@ import asyncio
 import re
 import time
 from dataclasses import asdict
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
+from .overlay_engine import switch as engine_switch
 from .overlay_engine.apply import Context, apply as apply_titles, restore as restore_titles, studio_posters
 from .overlay_engine.facts import TitleFacts
 from .overlay_engine.facts_plex import library_facts, title_facts
@@ -217,8 +218,32 @@ async def preview(body: PreviewRequest, request: Request, settings: AppSettings)
     return Response(jpeg, media_type="image/jpeg", headers={"X-Poster-Source": source, "Cache-Control": "no-store"})
 
 
+class EngineChoice(BaseModel):
+    engine: Literal["kometa", "studio"]
+
+
+@router.get("/engine")
+async def engine_status(request: Request) -> dict:
+    """Which engine draws overlays, and how a switch is going."""
+    return request.app.state.engine_switch.status()
+
+
+@router.post("/engine", status_code=202)
+async def switch_engine(body: EngineChoice, request: Request) -> dict:
+    """Switch every library to ``engine`` (or start an unfinished switch again). Choosing the current engine puts back
+    Studio's leftover posters."""
+    switch = request.app.state.engine_switch
+    try:
+        switch.start(body.engine)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+    return switch.status()
+
+
 @router.post("/apply")
 async def apply(body: ApplyRequest, request: Request, settings: AppSettings) -> dict:
+    if engine_switch.engine(request.app.state.db) != "studio":
+        raise HTTPException(409, "Kometa draws overlays. Switch to Starr Studio in Settings → General to apply Studio's.")
     ctx = await _context(request, settings, body.library)
     style, style_name, values = _load_style(settings, request, body.style, body.yaml, body.values, body.library)
     await _guard_maintainerr(request)
