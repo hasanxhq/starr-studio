@@ -1,0 +1,142 @@
+{
+  "shows": [
+    {
+      "ratingKey": "6001",
+      "type": "show",
+      "title": "Severance",
+      "year": 2022,
+      "contentRating": "TV-MA",
+      "addedAt": 1762000000,
+      "updatedAt": 1794231100,
+      "librarySectionID": 91,
+      "Rating": [
+        { "image": "imdb://image.rating", "value": 8.7, "type": "audience" },
+        { "image": "rottentomatoes://image.rating.ripe", "value": 9.7, "type": "critic" },
+        { "image": "rottentomatoes://image.rating.upright", "value": 8.5, "type": "audience" },
+        { "image": "themoviedb://image.rating", "value": 8.4, "type": "audience" }
+      ]
+    }
+  ],
+  "seasons": [
+    {
+      "ratingKey": "6100",
+      "type": "season",
+      "title": "Specials",
+      "index": 0,
+      "parentRatingKey": "6001",
+      "parentTitle": "Severance",
+      "parentYear": 2022,
+      "addedAt": 1762000020,
+      "updatedAt": 1794231110,
+      "librarySectionID": 91
+    },
+    {
+      "ratingKey": "6101",
+      "type": "season",
+      "title": "Season 1",
+      "index": 1,
+      "year": 2022,
+      "parentRatingKey": "6001",
+      "parentTitle": "Severance",
+      "parentYear": 2022,
+      "addedAt": 1762000030,
+      "updatedAt": 1794231120,
+      "librarySectionID": 91
+    },
+    {
+      "ratingKey": "6102",
+      "type": "season",
+      "title": "Season 2",
+      "index": 2,
+      "parentRatingKey": "6001",
+      "parentTitle": "Severance",
+      "parentYear": 2022,
+      "addedAt": 1762000040,
+      "updatedAt": 1794231130,
+      "librarySectionID": 91
+    }
+  ],
+  "episodes": {
+    "6100": [
+      {
+        "ratingKey": "6200",
+        "type": "episode",
+        "title": "The Lexington Letter",
+        "index": 1,
+        "parentRatingKey": "6100"
+      }
+    ],
+    "6101": [
+      {
+        "ratingKey": "6201",
+        "type": "episode",
+        "title": "Good News About Hell",
+        "index": 1,
+        "parentRatingKey": "6101",
+        "Media": [
+          {
+            "videoResolution": "4k",
+            "audioCodec": "eac3",
+            "audioChannels": 6,
+            "Part": [
+              {
+                "Stream": [
+                  { "streamType": 1, "codec": "hevc", "DOVIPresent": true, "displayTitle": "4K DoVi" },
+                  { "streamType": 2, "codec": "eac3", "channels": 6, "displayTitle": "Dolby Digital Plus with Dolby Atmos 5.1" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "ratingKey": "6202",
+        "type": "episode",
+        "title": "Half Loop",
+        "index": 2,
+        "parentRatingKey": "6101",
+        "Media": [
+          {
+            "videoResolution": "4k",
+            "audioCodec": "eac3",
+            "audioChannels": 6,
+            "Part": [
+              {
+                "Stream": [
+                  { "streamType": 1, "codec": "hevc", "displayTitle": "4K" },
+                  { "streamType": 2, "codec": "eac3", "channels": 6, "displayTitle": "Dolby Digital Plus with Dolby Atmos 5.1" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "ratingKey": "6203",
+        "type": "episode",
+        "title": "In Perpetuity",
+        "index": 3,
+        "parentRatingKey": "6101",
+        "Media": [{ "videoResolution": "1080", "audioCodec": "truehd", "audioChannels": 8 }]
+      }
+    ],
+    "6102": [
+      {
+        "ratingKey": "6204",
+        "type": "episode",
+        "title": "Hello, Ms. Cobel",
+        "index": 1,
+        "parentRatingKey": "6102",
+        "Media": [{ "videoResolution": "4k", "audioCodec": "truehd", "audioChannels": 8 }]
+      },
+      {
+        "ratingKey": "6205",
+        "type": "episode",
+        "title": "Goodbye, Mrs. Selvig",
+        "index": 2,
+        "parentRatingKey": "6102",
+        "Media": [{ "videoResolution": "1080", "audioCodec": "eac3", "audioChannels": 6 }]
+      }
+    ]
+  }
+}

@@ -1,6 +1,7 @@
 """What the overlay engine knows about one title. Gathered from Plex (facts_plex.py), checked by rules (rules.py).
 
 Values are already in the form overlays show them ("4K", "DOLBY VISION", "DD+"), so a style's text can use them as is.
+A show's or season's media facts are the commonest among its episodes (facts_plex.media_from_episodes).
 """
 
 from dataclasses import dataclass
@@ -10,8 +11,8 @@ from typing import Literal
 @dataclass(frozen=True)
 class TitleFacts:
     rating_key: str
-    type: Literal["movie", "show"]
-    title: str
+    type: Literal["movie", "show", "season"]
+    title: str  # a season's own title ("Season 1")
     year: int | None = None
     added_at: int | None = None  # Plex addedAt (Unix seconds)
     updated_at: int | None = None  # Plex updatedAt: the facts cache is refreshed when this moves
@@ -28,12 +29,14 @@ class TitleFacts:
     tmdb: float | None = None  # 0–10, Plex's TMDb rating
     content_rating: str | None = None  # e.g. "R", "PG-13", "TV-MA"
     runtime_minutes: int | None = None
+    season_number: int | None = None  # seasons only: Plex's index, 0 for Specials
+    show_title: str | None = None  # seasons only: the show this season belongs to
 
 
 # Facts a style's show_when can test (rules.py). added_within_days is a rule of its own, on added_at.
 FACT_NAMES = frozenset({
     "type", "title", "year", "resolution", "hdr", "audio_codec", "atmos", "dts_x", "channels", "edition",
-    "imdb", "rt_critic", "rt_audience", "tmdb", "content_rating", "runtime_minutes",
+    "imdb", "rt_critic", "rt_audience", "tmdb", "content_rating", "runtime_minutes", "season_number",
 })
 
 # {placeholders} a style's text can use, and what each shows (rules.py fills them; a missing fact hides the element).
@@ -52,4 +55,6 @@ PLACEHOLDERS = {
     "tmdb": "7.6 (one decimal)",
     "content_rating": "R",
     "runtime": "1h 41m",
+    "season": "Season 2 (Specials for season 0); seasons only",
+    "show_title": "the show's title; seasons only",
 }

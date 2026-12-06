@@ -83,6 +83,10 @@ def placeholder_text(name: str, facts: TitleFacts) -> str | None:
             return None
         hours, minutes = divmod(facts.runtime_minutes, 60)
         return " ".join(part for part in (f"{hours}h" if hours else "", f"{minutes}m" if minutes or not hours else "") if part)
+    if name == "season":
+        if facts.season_number is None:
+            return None
+        return "Specials" if facts.season_number == 0 else f"Season {facts.season_number}"
     if name == "audio":
         if facts.audio_codec is None:
             return None
