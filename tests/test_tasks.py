@@ -180,6 +180,7 @@ def test_running_a_full_backup_and_downloading_it(tmp_path, config):
             ("full_backup", True, [6], "04:30"),
             ("full_check", False, list(range(7)), "04:00"),
             ("ready_made_counts", True, list(range(7)), "03:30"),
+            ("overlay_check", True, list(range(7)), "02:30"),
         ]
         assert client.post("/api/v1/tasks/full_backup/run").status_code == 202
         task = wait_for_task(client, "full_backup")
