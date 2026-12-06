@@ -17,6 +17,7 @@ from .arr import Arr
 from .generated_sync import GeneratedFiles
 from .maintainerr import Maintainerr
 from .overlay_engine.kometa_hold import KometaOverlayHold
+from .overlay_engine.switch import EngineSwitch
 from . import log_redaction, network, studio_log
 from .arr_routes import router as arr_router
 from .network import NetworkTransport
@@ -45,6 +46,7 @@ from .jobs import router as jobs_router
 from .logs_routes import router as logs_router
 from .maintainerr_routes import router as maintainerr_router
 from .notifications_routes import router as notifications_router
+from .plex_routes import kometa_plex
 from .plex_routes import router as plex_router
 from .ready_made_routes import needs_count, plex_is_configured
 from .ready_made_routes import router as ready_made_router
@@ -174,6 +176,9 @@ def create_app(
         runner.hooks.append(GeneratedFiles(app.state.db, settings, app.state.writer, app.state.http))
         runner.hooks.append(maintainerr)
         runner.hooks.append(KometaOverlayHold(app.state.db, settings, app.state.http))
+        app.state.engine_switch = EngineSwitch(app.state.db, settings, app.state.writer, runner, app.state.http, lambda: kometa_plex(settings, app.state.http))
+        app.state.engine_switch.recover()
+        runner.hooks.append(app.state.engine_switch)  # finishes a switch to Studio after Kometa's run
         runner.hooks.append(WantedRecorder(app.state.db, runner, settings.kometa_config, kometa_root))
         runner.hooks.append(ReadyMadeRecorder(app.state.db, runner, settings, app.state.http, tasks))
         runner.hooks.append(MissingRequester(app.state.db, app.state.writer, app.state.requests))  # after WantedRecorder fills `wanted`

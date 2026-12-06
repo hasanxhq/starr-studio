@@ -47,9 +47,23 @@ const studioRoutes = {
   "GET /plex/libraries/2/items": () => ({ items: [], start: 0, total: 0 }),
 };
 
+const engine = {
+  engine: "kometa",
+  switching_to: null,
+  step: null,
+  done: 0,
+  total: 0,
+  run_id: null,
+  error: null,
+  busy: false,
+  kometa_libraries: ["TV Shows"],
+  studio_posters: 0,
+};
+
 function routes(extra: Record<string, (body: unknown) => unknown> = {}) {
   return mockApi({
     "GET /overlays": () => ({ libraries: [tv] }),
+    "GET /overlay-engine/engine": () => engine,
     "GET /schedules": () => ({ schedules: [schedule], timezone: "Asia/Kolkata", catch_up: null }),
     "GET /arr": () => arr,
     ...studioRoutes,
@@ -58,14 +72,21 @@ function routes(extra: Record<string, (body: unknown) => unknown> = {}) {
 }
 
 describe("Overlays", () => {
-  it("switches between Kometa's overlays and Studio's own engine", async () => {
+  it("shows the engine chosen in Settings → General", async () => {
     routes();
     renderAt("/overlays?library=TV%20Shows");
-    const studioTab = await screen.findByRole("tab", { name: "Studio overlays" });
-    expect(screen.getByRole("tab", { name: "Kometa overlays" })).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(studioTab);
-    expect(studioTab).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText(/Overlays are drawn by Kometa/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Change in Settings → General" })).toHaveAttribute("href", "/settings/general");
+    expect(screen.queryByRole("tab", { name: "Studio overlays" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Poster gallery" })).not.toBeInTheDocument();
+  });
+
+  it("opens Studio's page, without Kometa's header, when Starr Studio draws overlays", async () => {
+    routes({ "GET /overlay-engine/engine": () => ({ ...engine, engine: "studio" }) });
+    renderAt("/overlays?library=TV%20Shows");
     expect(await screen.findByRole("region", { name: "Poster gallery" })).toBeInTheDocument();
+    expect(screen.getByText(/Overlays are drawn by Starr Studio/)).toBeInTheDocument();
+    expect(screen.queryByText(/original posters backed up/)).not.toBeInTheDocument();
   });
 
   it("shows a plain message for a music library", async () => {

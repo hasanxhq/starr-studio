@@ -73,6 +73,11 @@ def with_section(text: str | None, key: str | tuple[str, ...], values: dict[str,
                 section.pop(name, None)
             else:
                 section[name] = value
+        if not section:
+            # ruamel writes an emptied map with a comment after its key as "key:  # comment" then "{}" on the next
+            # line, which isn't YAML. The comment goes, so it's "key: {}".
+            section.ca.comment = None
+            container.ca.items.pop(last, None)
     return render(text, document, indent)
 
 

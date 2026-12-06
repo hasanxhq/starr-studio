@@ -98,7 +98,7 @@ export function StyleEditor() {
 
   const readOnly = detail.data.shipped;
   const dirty = history.text !== saved;
-  const back = `/overlays?engine=studio&library=${encodeURIComponent(library)}`;
+  const back = `/overlays?library=${encodeURIComponent(library)}`;
 
   return (
     <EditorProvider key={styleId} styleId={styleId} library={library} readOnly={readOnly} initialText={saved} history={history}>

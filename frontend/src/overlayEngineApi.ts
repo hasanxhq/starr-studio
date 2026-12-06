@@ -80,7 +80,23 @@ export type SceneBody = { library: string; rating_keys: string[]; style?: string
 
 export type Sample = { rating_key: string; title: string; year: number | null; thumb: string; traits: string[] };
 
+export type EngineName = "kometa" | "studio";
+export type EngineStatus = {
+  engine: EngineName; // draws every library's overlays
+  switching_to: EngineName | null; // a switch under way or unfinished
+  step: "restoring" | "kometa_run" | null;
+  done: number; // Studio posters put back so far
+  total: number;
+  run_id: number | null; // Kometa's overlays run for the switch
+  error: string | null; // why the switch stopped; starting it again picks up
+  busy: boolean;
+  kometa_libraries: string[]; // libraries with Kometa overlay files
+  studio_posters: number; // titles that carry Studio's poster now
+};
+
 export const overlayEngine = {
+  engine: () => request<EngineStatus>("GET", `${BASE}/engine`),
+  switchEngine: (engine: EngineName) => request<EngineStatus>("POST", `${BASE}/engine`, { engine }),
   schema: () => request<Record<string, unknown>>("GET", `${BASE}/style-schema`),
   styles: {
     list: () => request<StyleSummary[]>("GET", `${BASE}/styles`),
