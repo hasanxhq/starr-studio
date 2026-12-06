@@ -9,6 +9,10 @@ library's style is applied.
 Switching back: Studio puts back every poster it drew, the kept ``overlay_files`` go back into config.yml, and an
 overlays-only Kometa run draws them.
 
+While Studio draws, Kometa never runs overlays: before every run (``before_run``) any Kometa overlay setting that came
+back into config.yml is taken out again (``overlay_files`` kept for switching back), an overlays-only run is refused,
+and overlays-only schedules are paused until the switch back.
+
 The state is one setting, so a restart mid-switch is seen (``recover``) and the switch can simply be started again:
 every step is safe to repeat.
 """
@@ -23,7 +27,7 @@ import httpx
 from ..config_sections import read_document, save_section
 from ..db import get_setting, set_setting
 from ..kometa_command import RunRequest
-from ..runner import FINISHED
+from ..runner import FINISHED, RunHeld
 from ..settings import Settings
 from .apply import Context, restore
 from .originals import OriginalsStore
@@ -33,11 +37,14 @@ log = logging.getLogger(__name__)
 SETTING = "overlays.engine"
 Engine = Literal["kometa", "studio"]
 NAMES = {"kometa": "Kometa", "studio": "Starr Studio"}
+# Library keys that make Kometa draw on, or put back, posters: none may stay while Studio draws. Only overlay_files is kept.
+KOMETA_OVERLAY_KEYS = ("overlay_files", "remove_overlays", "reapply_overlays", "reset_overlays")
+REFUSED = "Starr Studio draws overlays, so Kometa doesn't run them. Change it in Settings → General."
 
 
 def state(db: sqlite3.Connection) -> dict[str, Any]:
     """engine; switching_to (None when settled); step: restoring or kometa_run; done/total while restoring; run_id; error; saved overlay_files."""
-    return {"engine": "kometa", "switching_to": None, "step": None, "done": 0, "total": 0, "run_id": None, "error": None, "saved": {}} | (
+    return {"engine": "kometa", "switching_to": None, "step": None, "done": 0, "total": 0, "run_id": None, "error": None, "saved": {}, "paused_schedules": []} | (
         get_setting(db, SETTING) or {}
     )
 
@@ -67,6 +74,7 @@ class EngineSwitch:
         self.http = http
         self.plex = plex  # () -> PlexServer, Kometa's Plex
         self._task: asyncio.Task | None = None
+        self.passes = None  # Passes: a switch waits for a running pass
 
     def recover(self) -> None:
         """A switch cut off by a restart while restoring: say so, so it can be started again."""
@@ -82,7 +90,7 @@ class EngineSwitch:
                 why = (row["error"] if row else None) or (row["status"] if row else "it's gone")
                 current = _save(self.db, error=f"Kometa's run #{current['run_id']} didn't finish ({why}), so the switch isn't done. Start it again.")
         studio = self.db.execute("SELECT COUNT(*) FROM overlay_applied WHERE uploaded_sha256 IS NOT NULL").fetchone()[0]
-        return {k: v for k, v in current.items() if k != "saved"} | {
+        return {k: v for k, v in current.items() if k not in ("saved", "paused_schedules")} | {
             "busy": self.busy,
             "kometa_libraries": sorted(kometa_overlay_libraries(self.settings)),
             "studio_posters": studio,
@@ -96,6 +104,9 @@ class EngineSwitch:
         """Start (or start again) switching to ``target``; also puts leftover Studio posters back when ``target`` is the current engine."""
         if self.busy:
             raise ValueError("A switch is already under way")
+        if self.passes is not None and (self.passes.current or self.passes.waiting):
+            working = self.passes.current or self.passes.waiting[0]
+            raise ValueError(f"Wait for the overlay pass on {working.library} to finish")
         current = state(self.db)
         if current["switching_to"] and current["switching_to"] != target and current["step"] == "kometa_run" and not current["error"]:
             raise ValueError("Wait for Kometa's run to finish the switch first")
@@ -137,6 +148,8 @@ class EngineSwitch:
     async def _to_studio(self) -> None:
         libraries = kometa_overlay_libraries(self.settings)
         if not libraries:
+            await self._take_out_kometa_overlays("Switched overlays to Starr Studio: Kometa no longer draws {name}'s")  # remove_overlays and the like
+            self._pause_overlay_schedules()
             _save(self.db, engine="studio", switching_to=None, step=None)
             log.info("Overlay engine: Starr Studio now draws overlays (Kometa had none)")
             return
@@ -155,14 +168,46 @@ class EngineSwitch:
         back = {name: files for name, files in saved.items() if name in present}
         for name, files in back.items():
             await save_section(self.writer, ("libraries", name), {"overlay_files": files, "remove_overlays": None}, f"Switching overlays back to Kometa: {name}'s overlay files")
+        self._resume_overlay_schedules()
         run_id = self.runner.enqueue(RunRequest(mode="overlays", libraries=sorted(back))) if back else None
         _save(self.db, engine="kometa", switching_to=None, step=None, run_id=run_id, saved={})
         log.info("Overlay engine: Kometa draws overlays again")
 
-    # --- run hook: finishing the switch to Studio after Kometa's run -----------------
+    async def _take_out_kometa_overlays(self, reason: str) -> list[str]:
+        """Remove every Kometa overlay key from config.yml's libraries; overlay_files are kept to put back. Returns the libraries changed."""
+        libraries = (read_document(self.settings.kometa_config) or {}).get("libraries") or {}
+        changed = {name: body for name, body in libraries.items() if isinstance(body, dict) and any(key in body for key in KOMETA_OVERLAY_KEYS)}
+        if not changed:
+            return []
+        saved = state(self.db)["saved"] | {name: body["overlay_files"] for name, body in changed.items() if body.get("overlay_files")}
+        _save(self.db, saved=saved)
+        for name in changed:
+            await save_section(self.writer, ("libraries", name), dict.fromkeys(KOMETA_OVERLAY_KEYS), reason.format(name=name))
+        return sorted(changed)
+
+    def _pause_overlay_schedules(self) -> None:
+        rows = self.db.execute("SELECT id FROM schedules WHERE enabled = 1 AND json_extract(request, '$.mode') = 'overlays'").fetchall()
+        ids = [row["id"] for row in rows]
+        with self.db:
+            self.db.executemany("UPDATE schedules SET enabled = 0 WHERE id = ?", [(i,) for i in ids])
+        _save(self.db, paused_schedules=sorted(set(state(self.db)["paused_schedules"]) | set(ids)))
+
+    def _resume_overlay_schedules(self) -> None:
+        with self.db:
+            self.db.executemany("UPDATE schedules SET enabled = 1 WHERE id = ?", [(i,) for i in state(self.db)["paused_schedules"]])
+        _save(self.db, paused_schedules=[])
+
+    # --- run hook: Kometa draws no overlays while Studio does, and finishing the switch to Studio -----
 
     async def before_run(self, request: RunRequest, say) -> Any:
         current = state(self.db)
+        if current["engine"] == "studio":
+            if request.mode == "overlays":
+                raise RunHeld(REFUSED)
+            for name in await self._take_out_kometa_overlays("Starr Studio draws overlays: Kometa's overlay settings for {name} came back, so they were taken out again"):
+                say(f"Starr Studio draws overlays, so Kometa's overlay settings for {name} were taken out of config.yml (overlay files kept for switching back)")
+                log.info("Overlay engine: took Kometa's overlay settings out of %s again", name)
+            return None
         run_id = self.runner.current_run_id
         if not (current["switching_to"] == "studio" and current["step"] == "kometa_run" and current["run_id"] in (None, run_id)):
             return None
@@ -172,10 +217,8 @@ class EngineSwitch:
             if not self.db.execute("SELECT 1 FROM run_events WHERE run_id = ? AND event = 'run_end'", (run_id,)).fetchone():
                 _save(self.db, error=f"Kometa's run #{run_id} didn't finish, so the switch isn't done. Start it again.")
                 return
-            present = (read_document(self.settings.kometa_config) or {}).get("libraries") or {}
-            for name in state(self.db)["saved"]:
-                if name in present:
-                    await save_section(self.writer, ("libraries", name), {"overlay_files": None, "remove_overlays": None}, f"Switched overlays to Starr Studio: Kometa no longer draws {name}'s")
+            await self._take_out_kometa_overlays("Switched overlays to Starr Studio: Kometa no longer draws {name}'s")
+            self._pause_overlay_schedules()
             _save(self.db, engine="studio", switching_to=None, step=None)
             say("Kometa's posters are back to their originals; Starr Studio draws overlays from now on")
             log.info("Overlay engine: Starr Studio now draws overlays")
