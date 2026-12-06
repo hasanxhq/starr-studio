@@ -36,7 +36,9 @@ from .overlay_engine.render import render_poster, scene_svg
 from .overlay_engine.rules import resolve
 from .overlay_engine.share import MAX_BODY, export_zip, read_upload
 from .overlay_engine.style import Style, StyleError, load_style
-from .overlay_engine.styles_store import STYLE_ID, StyleStore, library_style, set_library_style, style_schema
+from .overlay_engine import triggers
+from .overlay_engine.passes import DEFAULT_STYLE, maintainerr_excluded, style_store
+from .overlay_engine.styles_store import STYLE_ID, library_style, set_library_style, style_schema
 from .overlay_originals import find_backup, get_or_create_original
 from .overlays_routes import _library, backup_folder
 from .plex_routes import _plex_read, kometa_plex
@@ -44,14 +46,8 @@ from .services import AppSettings
 from .settings import Settings
 
 router = APIRouter(prefix="/api/v1/overlay-engine", tags=["overlay-engine"])
-DEFAULT_STYLE = "modern-streaming"
 POSTER_HREF = "studio-poster:"  # in /scene's SVG: the browser puts its poster URL here
 NEW_DAYS = 14  # a sample counts as recently added within this many days
-
-
-def style_store(settings: Settings) -> StyleStore:
-    base = settings.kometa_config.parent if settings.kometa_config else settings.data_dir
-    return StyleStore(base / "studio" / "styles")
 
 
 def _load_style(
@@ -142,15 +138,6 @@ class RestoreRequest(BaseModel):
         return self
 
 
-async def _guard_maintainerr(request: Request) -> None:
-    service = request.app.state.maintainerr
-    if not service.connected():
-        return
-    await service.refresh()
-    if service.snapshot.error:
-        raise HTTPException(503, f"Can't apply overlays while Maintainerr's collections can't be read: {service.snapshot.error}")
-
-
 async def _validate_rating_keys(server, library_key: str, rating_keys: list[str]) -> None:
     for rating_key in rating_keys:
         entries = (await _plex_read(server._get(f"/library/metadata/{rating_key}"))).get("Metadata") or []
@@ -162,18 +149,10 @@ async def _validate_rating_keys(server, library_key: str, rating_keys: list[str]
 
 
 async def _maintainerr_excluded(request: Request, library_key: str, server) -> set[str]:
-    excluded: set[str] = set()
-    for collection in request.app.state.maintainerr.snapshot.collections:
-        if not collection.active or collection.library_key != library_key or not collection.rating_key:
-            continue
-        start, size = 0, 50
-        while True:
-            items, total = await _plex_read(server.collection_items(collection.rating_key, start, size))
-            excluded.update(item.rating_key for item in items)
-            start += len(items)
-            if start >= total or not items:
-                break
-    return excluded
+    try:
+        return await _plex_read(maintainerr_excluded(request.app.state.maintainerr, server, library_key))
+    except ValueError as error:
+        raise HTTPException(503, f"Can't apply overlays: {error}") from None
 
 
 async def _context(request: Request, settings: Settings, library: str) -> Context:
@@ -240,13 +219,33 @@ async def switch_engine(body: EngineChoice, request: Request) -> dict:
     return switch.status()
 
 
+class PassRequest(BaseModel):
+    action: Literal["apply", "redraw", "restore"] = "apply"
+
+
+@router.get("/passes")
+async def passes_status(request: Request) -> dict:
+    """The pass running now, those waiting, and each library's last pass."""
+    return request.app.state.passes.status()
+
+
+@router.post("/libraries/{library}/pass", status_code=202)
+async def start_pass(library: str, body: PassRequest, request: Request, settings: AppSettings) -> dict:
+    """Apply the library's style to every title (only what changed), redraw every title, or put every original back."""
+    _library(settings, library)
+    try:
+        request.app.state.passes.request(library, body.action, reason={"apply": "Apply to library", "redraw": "Redraw all", "restore": "Restore all"}[body.action])
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+    return request.app.state.passes.status()
+
+
 @router.post("/apply")
 async def apply(body: ApplyRequest, request: Request, settings: AppSettings) -> dict:
     if engine_switch.engine(request.app.state.db) != "studio":
         raise HTTPException(409, "Kometa draws overlays. Switch to Starr Studio in Settings → General to apply Studio's.")
     ctx = await _context(request, settings, body.library)
     style, style_name, values = _load_style(settings, request, body.style, body.yaml, body.values, body.library)
-    await _guard_maintainerr(request)
     await _validate_rating_keys(ctx.server, ctx.library_key, body.rating_keys)
     excluded = await _maintainerr_excluded(request, ctx.library_key, ctx.server)
     outcomes = await apply_titles(
@@ -470,13 +469,14 @@ async def get_style(style_id: StyleId, settings: AppSettings) -> dict:
 
 
 @router.put("/styles/{style_id}")
-async def save_style(style_id: StyleId, body: StyleFile, settings: AppSettings) -> dict:
+async def save_style(style_id: StyleId, body: StyleFile, request: Request, settings: AppSettings) -> dict:
     try:
         stored = style_store(settings).save(style_id, body.yaml)
     except StyleError as error:
         raise HTTPException(422, str(error)) from None
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
+    triggers.after_style_file_saved(request.app.state.passes, style_id)
     return {**stored.summary(), "yaml": stored.text}
 
 
@@ -561,4 +561,5 @@ async def put_library_style(library: str, body: LibraryStyle, request: Request, 
     _library(settings, library)
     _load_style(settings, request, body.style, None, body.values)  # 404 / 422 before saving
     set_library_style(request.app.state.db, library, body.style, body.values)
+    triggers.after_library_style_saved(request.app.state.passes, library)
     return {"style": body.style, "values": body.values, "saved": True}
