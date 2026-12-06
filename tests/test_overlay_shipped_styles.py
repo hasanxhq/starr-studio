@@ -67,12 +67,9 @@ def test_shipped_styles_handle_missing_facts(tmp_path, style_id):
         assert resolved == []
 
 
-def test_minimal_corners_and_rating_choices(tmp_path):
-    store = StyleStore(tmp_path / "styles")
-    style = store.load("minimal")
-    for corner in ("top_left", "top_right", "bottom_left", "bottom_right"):
-        out = resolve(style, RICH, {"corner": corner}, now=NOW)
-        assert [e.id for e in out] == [corner]
+def test_minimal_is_one_badge_with_the_chosen_score(tmp_path):
+    style = StyleStore(tmp_path / "styles").load("minimal")
+    assert [e.id for e in resolve(style, RICH, now=NOW)] == ["badge"]
     assert [e.text for e in _walk(resolve(style, RICH, {"rating": "rt_critic"}, now=NOW)) if e.type == "text"] == ["DOLBY VISION", "4K", "93%"]
     assert [e.text for e in _walk(resolve(style, RICH, {"rating": "none"}, now=NOW)) if e.type == "text"] == ["DOLBY VISION", "4K"]
 

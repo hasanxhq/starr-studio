@@ -1,4 +1,4 @@
-# Minimal: small, quiet type for resolution/HDR and a single score in one corner, leaving the poster untouched.
+# Minimal: small, quiet type for resolution/HDR and a single score in the top right corner, leaving the poster untouched.
 # Shipped with Starr Studio (read-only). Duplicate it in the overlay studio to make your own.
 studio_style: 1
 name: Minimal
@@ -8,61 +8,16 @@ canvas: poster
 options:
   accent:  { type: colour, default: "#FFFFFF", label: Accent colour }
   backing: { type: percent, default: 45, label: Badge background darkness }
-  corner:  { type: choice, default: top_right, choices: [top_left, top_right, bottom_left, bottom_right], label: Corner,
-             choice_labels: { top_left: Top left, top_right: Top right, bottom_left: Bottom left, bottom_right: Bottom right } }
   rating:  { type: choice, default: imdb, choices: [imdb, rt_critic, rt_audience, tmdb, none], label: Score,
              choice_labels: { imdb: IMDb, rt_critic: Rotten Tomatoes critics, rt_audience: Rotten Tomatoes audience, tmdb: TMDb, none: None } }
 
 elements:
-  # Top-left placement: resolution and HDR over the chosen single score.
-  - id: top_left
-    type: column
-    box: { left: 36, top: 36 }
-    gap: 10
-    align: start
-    show_when: { option: { corner: top_left } }
-    children:
-      - type: row
-        gap: 10
-        children:
-          - { type: text, text: "{resolution}", font: Inter Bold, size: 26, colour: $accent, show_when: { has: resolution },
-              background: { fill: { colour: "#000000", opacity: $backing }, stroke: { colour: $accent, width: 1.5, opacity: 0.55 }, radius: 8, padding: [9, 14] } }
-          - { type: text, text: "{hdr}", font: Inter Medium, size: 26, colour: "#F1F5F9", show_when: { has: hdr },
-              background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [9, 14] } }
-      - type: row
-        gap: 8
-        show_when: { has: imdb, option: { rating: imdb } }
-        children:
-          - { type: logo, image: imdb, height: 28 }
-          - { type: text, text: "{imdb}", font: Inter SemiBold, size: 24, background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [7, 11] } }
-      - type: row
-        gap: 8
-        show_when: { has: rt_critic, option: { rating: rt_critic } }
-        children:
-          - { type: logo, image: rt_fresh, height: 28, show_when: { rt_critic: { min: 60 } } }
-          - { type: logo, image: rt_rotten, height: 28, show_when: { rt_critic: { max: 59 } } }
-          - { type: text, text: "{rt_critic}%", font: Inter SemiBold, size: 24, background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [7, 11] } }
-      - type: row
-        gap: 8
-        show_when: { has: rt_audience, option: { rating: rt_audience } }
-        children:
-          - { type: logo, image: rt_audience_upright, height: 28, show_when: { rt_audience: { min: 60 } } }
-          - { type: logo, image: rt_audience_spilled, height: 28, show_when: { rt_audience: { max: 59 } } }
-          - { type: text, text: "{rt_audience}%", font: Inter SemiBold, size: 24, background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [7, 11] } }
-      - type: row
-        gap: 8
-        show_when: { has: tmdb, option: { rating: tmdb } }
-        children:
-          - { type: logo, image: tmdb, height: 28 }
-          - { type: text, text: "{tmdb}", font: Inter SemiBold, size: 24, background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [7, 11] } }
-
-  # Top-right placement (default): right-aligned resolution/HDR and single score.
-  - id: top_right
+  # Top right: resolution and HDR, then the chosen score. Drag it in the editor to move it.
+  - id: badge
     type: column
     box: { right: 36, top: 36 }
     gap: 10
     align: end
-    show_when: { option: { corner: top_right } }
     children:
       - type: row
         gap: 10
@@ -97,87 +52,3 @@ elements:
         children:
           - { type: logo, image: tmdb, height: 28 }
           - { type: text, text: "{tmdb}", font: Inter SemiBold, size: 24, background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [7, 11] } }
-
-  # Bottom-left placement.
-  - id: bottom_left
-    type: column
-    box: { left: 36, bottom: 36 }
-    gap: 10
-    align: start
-    show_when: { option: { corner: bottom_left } }
-    children:
-      - type: row
-        gap: 8
-        show_when: { has: imdb, option: { rating: imdb } }
-        children:
-          - { type: logo, image: imdb, height: 28 }
-          - { type: text, text: "{imdb}", font: Inter SemiBold, size: 24, background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [7, 11] } }
-      - type: row
-        gap: 8
-        show_when: { has: rt_critic, option: { rating: rt_critic } }
-        children:
-          - { type: logo, image: rt_fresh, height: 28, show_when: { rt_critic: { min: 60 } } }
-          - { type: logo, image: rt_rotten, height: 28, show_when: { rt_critic: { max: 59 } } }
-          - { type: text, text: "{rt_critic}%", font: Inter SemiBold, size: 24, background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [7, 11] } }
-      - type: row
-        gap: 8
-        show_when: { has: rt_audience, option: { rating: rt_audience } }
-        children:
-          - { type: logo, image: rt_audience_upright, height: 28, show_when: { rt_audience: { min: 60 } } }
-          - { type: logo, image: rt_audience_spilled, height: 28, show_when: { rt_audience: { max: 59 } } }
-          - { type: text, text: "{rt_audience}%", font: Inter SemiBold, size: 24, background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [7, 11] } }
-      - type: row
-        gap: 8
-        show_when: { has: tmdb, option: { rating: tmdb } }
-        children:
-          - { type: logo, image: tmdb, height: 28 }
-          - { type: text, text: "{tmdb}", font: Inter SemiBold, size: 24, background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [7, 11] } }
-      - type: row
-        gap: 10
-        children:
-          - { type: text, text: "{resolution}", font: Inter Bold, size: 26, colour: $accent, show_when: { has: resolution },
-              background: { fill: { colour: "#000000", opacity: $backing }, stroke: { colour: $accent, width: 1.5, opacity: 0.55 }, radius: 8, padding: [9, 14] } }
-          - { type: text, text: "{hdr}", font: Inter Medium, size: 26, colour: "#F1F5F9", show_when: { has: hdr },
-              background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [9, 14] } }
-
-  # Bottom-right placement.
-  - id: bottom_right
-    type: column
-    box: { right: 36, bottom: 36 }
-    gap: 10
-    align: end
-    show_when: { option: { corner: bottom_right } }
-    children:
-      - type: row
-        gap: 8
-        show_when: { has: imdb, option: { rating: imdb } }
-        children:
-          - { type: logo, image: imdb, height: 28 }
-          - { type: text, text: "{imdb}", font: Inter SemiBold, size: 24, background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [7, 11] } }
-      - type: row
-        gap: 8
-        show_when: { has: rt_critic, option: { rating: rt_critic } }
-        children:
-          - { type: logo, image: rt_fresh, height: 28, show_when: { rt_critic: { min: 60 } } }
-          - { type: logo, image: rt_rotten, height: 28, show_when: { rt_critic: { max: 59 } } }
-          - { type: text, text: "{rt_critic}%", font: Inter SemiBold, size: 24, background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [7, 11] } }
-      - type: row
-        gap: 8
-        show_when: { has: rt_audience, option: { rating: rt_audience } }
-        children:
-          - { type: logo, image: rt_audience_upright, height: 28, show_when: { rt_audience: { min: 60 } } }
-          - { type: logo, image: rt_audience_spilled, height: 28, show_when: { rt_audience: { max: 59 } } }
-          - { type: text, text: "{rt_audience}%", font: Inter SemiBold, size: 24, background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [7, 11] } }
-      - type: row
-        gap: 8
-        show_when: { has: tmdb, option: { rating: tmdb } }
-        children:
-          - { type: logo, image: tmdb, height: 28 }
-          - { type: text, text: "{tmdb}", font: Inter SemiBold, size: 24, background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [7, 11] } }
-      - type: row
-        gap: 10
-        children:
-          - { type: text, text: "{hdr}", font: Inter Medium, size: 26, colour: "#F1F5F9", show_when: { has: hdr },
-              background: { fill: { colour: "#000000", opacity: $backing }, radius: 8, padding: [9, 14] } }
-          - { type: text, text: "{resolution}", font: Inter Bold, size: 26, colour: $accent, show_when: { has: resolution },
-              background: { fill: { colour: "#000000", opacity: $backing }, stroke: { colour: $accent, width: 1.5, opacity: 0.55 }, radius: 8, padding: [9, 14] } }
