@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { Button, Card, Tag } from "../../../components/ui";
 import { overlayEngine, type LibraryStyle, type StyleDetail, type StyleSummary } from "../../../overlayEngineApi";
+import { useOverlayPasses } from "../../../useOverlayPasses";
 import { OptionsForm } from "./OptionsForm";
 import { StyleActions } from "./StyleActions";
 import { StyleYaml } from "./StyleYaml";
@@ -25,8 +26,10 @@ function startingValues(style: StyleSummary, saved: LibraryStyle | undefined): V
 
 export function StyleSettings({ library }: { library: string }) {
   const queryClient = useQueryClient();
+  const passes = useOverlayPasses();
   const styles = useQuery({ queryKey: ["overlay-engine", "styles"], queryFn: overlayEngine.styles.list });
   const libraryStyle = useQuery({ queryKey: ["overlay-engine", "library-style", library], queryFn: () => overlayEngine.library.style(library) });
+  const drawn = passes.data?.drawn.includes(library) ?? false;
   // What the user picked or changed and hasn't saved; null shows the library's saved style.
   const [draft, setDraft] = useState<{ id: string; values: Values } | null>(null);
 
@@ -123,7 +126,9 @@ export function StyleSettings({ library }: { library: string }) {
               <Button variant="primary" disabled={!dirty || save.isPending} onClick={() => save.mutate(picked)}>
                 {save.isPending ? "Saving…" : "Save"}
               </Button>
-              <p className="text-sm text-muted">Saving changes Studio's settings only: Plex changes when you apply overlays in the gallery.</p>
+              <p className="text-sm text-muted">
+                {drawn ? `Saving redraws ${library}'s posters.` : "Saving changes Studio's settings only: Plex changes when you apply overlays in the gallery."}
+              </p>
             </div>
             {save.isError && (
               <p role="alert" className="text-sm text-err">

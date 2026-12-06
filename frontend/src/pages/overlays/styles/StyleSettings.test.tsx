@@ -35,6 +35,7 @@ const copy: StyleDetail = { ...modern, id: "modern-copy", shipped: false, name: 
 
 function routes(extra: Record<string, (body: unknown) => unknown> = {}) {
   return {
+    "GET /overlay-engine/passes": () => ({ drawn: [], current: null, waiting: [], last: {} }),
     "GET /overlay-engine/styles": () => [modern, mine, broken],
     "GET /overlay-engine/libraries/Movies/style": () => ({ style: "modern", values: { accent: "#FF0000", band: 80 }, saved: true }),
     "GET /overlay-engine/styles/modern": () => ({ ...modern, yaml: "name: Modern Streaming\n" }),
@@ -213,6 +214,15 @@ describe("StyleSettings", () => {
     expect(calls.filter((c) => c.route === "PUT /overlay-engine/styles/mine").at(-1)?.body).toEqual({ yaml: "name: Mine 2\n" });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("button", { name: "Save file" })).toBeDisabled();
+  });
+});
+
+describe("StyleSettings drawn library hint", () => {
+  it("says saving redraws the library when Studio keeps it drawn", async () => {
+    mockApi(routes({ "GET /overlay-engine/passes": () => ({ drawn: ["Movies"], current: null, waiting: [], last: {} }) }));
+    renderSettings();
+    await radio(/Modern Streaming/);
+    expect(screen.getByText("Saving redraws Movies's posters.")).toBeInTheDocument();
   });
 });
 
