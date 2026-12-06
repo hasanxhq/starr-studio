@@ -3,10 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 
 import { overlayEngine } from "./overlayEngineApi";
 
-export function useOverlayPasses() {
+export function useOverlayPasses(enabled = true) {
   return useQuery({
     queryKey: ["overlay-engine", "passes"],
     queryFn: overlayEngine.passes,
+    enabled,
     refetchInterval: (query) => {
       const data = query.state.data;
       if (!data) return false;

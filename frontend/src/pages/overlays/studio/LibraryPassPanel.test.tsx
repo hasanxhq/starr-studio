@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import type { PassInfo, PassesStatus } from "../../../overlayEngineApi";
+import { overlayEngine, type PassInfo, type PassesStatus } from "../../../overlayEngineApi";
 import { mockApi } from "../../../test-utils";
 import { LibraryPassPanel } from "./LibraryPassPanel";
 
@@ -49,6 +49,55 @@ function renderPanel(passes: PassesStatus, extra: Record<string, (body: unknown)
 const fail = (status: number, detail: string) => () => new Response(JSON.stringify({ detail }), { status });
 
 describe("LibraryPassPanel", () => {
+  it("shows loading while passes status loads", async () => {
+    let finish: (value: PassesStatus) => void = () => {};
+    const passesPromise = new Promise<PassesStatus>((resolve) => {
+      finish = resolve;
+    });
+    mockApi(routes(emptyPasses));
+    vi.spyOn(overlayEngine, "passes").mockReturnValue(passesPromise);
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <LibraryPassPanel library="Movies" />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Apply to library" })).toBeNull();
+    await act(async () => {
+      finish(emptyPasses);
+      await passesPromise;
+    });
+    expect(await screen.findByText(/Studio hasn't drawn Movies yet/)).toBeInTheDocument();
+  });
+
+  it("invalidates posters when this library's last pass finished_at changes", async () => {
+    const finished = Math.floor(Date.now() / 1000) - 60;
+    const status: PassesStatus = {
+      ...emptyPasses,
+      drawn: ["Movies"],
+      last: { Movies: pass({ finished_at: finished, counts: { draw: 1 } }) },
+    };
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    mockApi(routes(status));
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <LibraryPassPanel library="Movies" />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByText(/Last pass/);
+    invalidate.mockClear();
+    queryClient.setQueryData<PassesStatus>(["overlay-engine", "passes"], {
+      ...status,
+      last: { Movies: pass({ finished_at: finished + 30, counts: { draw: 2 } }) },
+    });
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["overlay-engine", "posters", "Movies"] }));
+  });
+
   it("says the library is not drawn yet and needs a saved style before apply", async () => {
     renderPanel(emptyPasses, { "GET /overlay-engine/libraries/Movies/style": () => ({ style: "modern", values: {}, saved: false }) });
     expect(await screen.findByText(/Studio hasn't drawn Movies yet/)).toBeInTheDocument();

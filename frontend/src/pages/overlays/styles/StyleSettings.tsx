@@ -46,6 +46,7 @@ export function StyleSettings({ library }: { library: string }) {
       await queryClient.invalidateQueries({ queryKey: ["overlay-engine", "library-style", library] });
       setDraft(null);
       void queryClient.invalidateQueries({ queryKey: ["overlay-engine", "posters", library] });
+      void queryClient.invalidateQueries({ queryKey: ["overlay-engine", "passes"] });
     },
   });
 

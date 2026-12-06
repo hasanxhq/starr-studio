@@ -13,11 +13,11 @@ function countSummary(counts: Record<string, number>): string {
   const parts: string[] = [];
   for (const [kind, n] of Object.entries(counts)) {
     if (kind === "draw" || kind === "redraw" || kind === "replaced") drawn += n;
-    else if (kind === "skip" && n > 0) parts.push(`${n} up to date`);
-    else if (kind === "excluded" && n > 0) parts.push(`${n} in Maintainerr`);
-    else if (kind === "restore" && n > 0) parts.push(`${n} restored`);
-    else if (kind === "unchanged" && n > 0) parts.push(`${n} unchanged`);
-    else if (kind === "error" && n > 0) parts.push(`${n} failed`);
+    else if (kind === "skip") parts.push(`${n} up to date`);
+    else if (kind === "excluded") parts.push(`${n} in Maintainerr`);
+    else if (kind === "restore") parts.push(`${n} restored`);
+    else if (kind === "unchanged") parts.push(`${n} unchanged`);
+    else if (kind === "error") parts.push(`${n} failed`);
   }
   const head = drawn > 0 ? [`${drawn} drawn`] : [];
   return [...head, ...parts].join(", ");
@@ -37,17 +37,18 @@ function ProgressBar({ done, total }: { done: number; total: number }) {
 
 function LastPass({ pass }: { pass: PassInfo }) {
   const when = pass.finished_at;
+  const summary = countSummary(pass.counts);
   return (
     <div className="flex flex-col gap-1 text-sm">
       {when != null && <p className="text-muted">Last pass {finishedLabel(when)}</p>}
       {pass.error && <p className="text-err">{pass.error}</p>}
-      <p>{countSummary(pass.counts)}</p>
+      {summary && <p>{summary}</p>}
       {pass.errors.length > 0 && (
         <details>
           <summary className="cursor-pointer text-muted hover:text-text">Errors ({pass.errors.length})</summary>
           <ul className="mt-1 list-inside list-disc text-xs text-muted">
-            {pass.errors.map((line) => (
-              <li key={line}>{line}</li>
+            {pass.errors.map((line, index) => (
+              <li key={`${index}:${line}`}>{line}</li>
             ))}
           </ul>
         </details>
@@ -87,21 +88,25 @@ export function LibraryPassPanel({ library }: { library: string }) {
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null);
   const [alert, setAlert] = useState<string | null>(null);
 
-  const drawn = passes.data?.drawn.includes(library) ?? false;
-  const current = passes.data?.current?.library === library ? passes.data.current : null;
-  const waiting = passes.data?.waiting.find((pass) => pass.library === library) ?? null;
-  const last = passes.data?.last[library] ?? null;
-  const styleSaved = libraryStyle.data?.saved ?? false;
-  const busy = current !== null || waiting !== null;
-
   const wasCurrent = useRef(false);
+  const prevFinishedAt = useRef<number | null | undefined>(undefined);
   useEffect(() => {
     const runningHere = passes.data?.current?.library === library;
     if (wasCurrent.current && !runningHere) {
       void queryClient.invalidateQueries({ queryKey: ["overlay-engine", "posters", library] });
     }
     wasCurrent.current = runningHere;
-  }, [passes.data?.current, library, queryClient]);
+
+    const finishedAt = passes.data?.last[library]?.finished_at ?? null;
+    if (prevFinishedAt.current === undefined) {
+      prevFinishedAt.current = finishedAt;
+      return;
+    }
+    if (finishedAt !== prevFinishedAt.current) {
+      prevFinishedAt.current = finishedAt;
+      void queryClient.invalidateQueries({ queryKey: ["overlay-engine", "posters", library] });
+    }
+  }, [passes.data?.current, passes.data?.last, library, queryClient]);
 
   const start = useMutation({
     mutationFn: (action: PassAction) => overlayEngine.startPass(library, action),
@@ -132,6 +137,21 @@ export function LibraryPassPanel({ library }: { library: string }) {
       </ConfirmDialog>,
       document.body,
     );
+
+  if (!passes.data) {
+    return (
+      <Card title="Library">
+        <p className="text-sm text-muted">{passes.isError ? passes.error.message : "Loading…"}</p>
+      </Card>
+    );
+  }
+
+  const drawn = passes.data.drawn.includes(library);
+  const current = passes.data.current?.library === library ? passes.data.current : null;
+  const waiting = passes.data.waiting.find((pass) => pass.library === library) ?? null;
+  const last = passes.data.last[library] ?? null;
+  const styleSaved = libraryStyle.data?.saved ?? false;
+  const busy = current !== null || waiting !== null;
 
   return (
     <Card title="Library">

@@ -96,6 +96,7 @@ describe("StyleSettings", () => {
     await waitFor(() => expect(calls.find((c) => c.route === "PUT /overlay-engine/libraries/Movies/style")?.body).toEqual({ style: "modern", values: { accent: "#FF0000", ratings: ["imdb", "tmdb"], hdr: false } }));
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["overlay-engine", "posters", "Movies"] }));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["overlay-engine", "library-style", "Movies"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["overlay-engine", "passes"] });
   });
 
   it("shows the server's message when it refuses the save, and Reset restores the defaults", async () => {

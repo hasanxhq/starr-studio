@@ -90,8 +90,8 @@ function OverlayPassCard({ pass, waiting }: { pass: PassInfo; waiting: boolean }
     <li className="flex gap-3 rounded-control border border-border border-l-4 border-l-info bg-surface p-3" aria-label={`Overlays: ${pass.library}`}>
       <span className="flex size-11 shrink-0 items-center justify-center">
         {waiting ? (
-          <span className="text-lg text-warn" aria-hidden>
-            ⏳
+          <span className="text-xs font-semibold text-warn" aria-hidden>
+            Wait
           </span>
         ) : (
           <Spinner />
@@ -170,7 +170,7 @@ function JobCard({ job, colour, onNavigate }: { job: Job; colour: string; onNavi
 
 export function JobsDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const jobs = useJobs(open);
-  const overlayPasses = useOverlayPasses();
+  const overlayPasses = useOverlayPasses(open);
   const [collapsed, setCollapsed] = useState<Partial<Record<JobStatus, boolean>>>({});
   const [cleared, setCleared] = useState(readCleared);
 
