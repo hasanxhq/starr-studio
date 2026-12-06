@@ -108,12 +108,26 @@ def test_sonarr_import_includes_season_keys(tmp_path, section_keys):
     server = FakeServer(
         [SimpleNamespace(key="2", title="TV Shows", type="show")],
         {("2", "show"): [("200", {"tvdb": "81189", "tmdb": "1399"})]},
-        seasons={"200": [{"ratingKey": "201", "type": "3"}, {"ratingKey": "202", "type": "3"}]},
+        seasons={"200": [{"ratingKey": "201", "type": "season"}, {"ratingKey": "202", "type": "season"}]},
     )
     passes = RecordingPasses(db, Settings(), server)
     record = {"id": 1, "series": {"tvdbId": 81189, "tmdbId": 1399}}
     asyncio.run(triggers.after_imports(passes, "sonarr", [record], datetime.now(UTC)))
     assert passes.calls[0][2] == ["200", "201", "202"]
+    assert passes.calls[0][3] == "Sonarr imported 1 title"  # found by TVDb and TMDb: still one show
+    assert get_setting(db, triggers.PENDING) == {}
+
+
+def test_a_movie_and_a_show_with_the_same_tmdb_id_dont_match(tmp_path, section_keys):
+    db = studio_db(tmp_path)
+    set_setting(db, DRAWN, ["Movies", "TV Shows"])
+    server = FakeServer(
+        [SimpleNamespace(key="1", title="Movies", type="movie"), SimpleNamespace(key="2", title="TV Shows", type="show")],
+        {("1", "movie"): [("100", {"tmdb": "1399"})], ("2", "show"): [("200", {"tmdb": "1399"})]},
+    )
+    passes = RecordingPasses(db, Settings(), server)
+    asyncio.run(triggers.after_imports(passes, "radarr", [{"id": 1, "movie": {"tmdbId": 1399}}], datetime.now(UTC)))
+    assert passes.calls == [("Movies", "apply", ["100"], "Radarr imported 1 title")]
 
 
 def test_lidarr_and_kometa_engine_do_nothing(tmp_path, section_keys):
@@ -137,7 +151,7 @@ def test_pending_import_found_on_later_call(tmp_path, section_keys):
     now = datetime(2026, 10, 30, 12, 0, tzinfo=UTC)
     asyncio.run(triggers.after_imports(passes, "radarr", [record], now))
     assert passes.calls == []
-    assert get_setting(db, triggers.PENDING) == {"tmdb-movie:603": utc_text(now)}
+    assert get_setting(db, triggers.PENDING) == {"radarr|tmdb-movie:603": utc_text(now)}
     server.all_ids_by_key[("1", "movie")] = [("100", {"tmdb": "603"})]
     later = now + timedelta(minutes=30)
     asyncio.run(triggers.after_imports(passes, "radarr", [], later))
@@ -149,14 +163,14 @@ def test_pending_older_than_a_day_is_dropped(tmp_path, section_keys, caplog):
     db = studio_db(tmp_path)
     set_setting(db, DRAWN, ["Movies"])
     old = datetime(2026, 10, 28, 12, 0, tzinfo=UTC)
-    set_setting(db, triggers.PENDING, {"tmdb-movie:603": utc_text(old)})
+    set_setting(db, triggers.PENDING, {"radarr|tmdb-movie:603": utc_text(old)})
     passes = RecordingPasses(db, Settings(), FakeServer([SimpleNamespace(key="1", title="Movies", type="movie")], {("1", "movie"): []}))
     now = old + timedelta(hours=25)
     with caplog.at_level("INFO"):
         asyncio.run(triggers.after_imports(passes, "radarr", [], now))
     assert passes.calls == []
     assert get_setting(db, triggers.PENDING) == {}
-    assert "Gave up waiting for tmdb-movie:603" in caplog.text
+    assert "Gave up waiting for radarr|tmdb-movie:603" in caplog.text
 
 
 def test_style_saves_only_drawn_libraries(tmp_path):

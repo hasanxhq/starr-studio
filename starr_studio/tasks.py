@@ -227,7 +227,10 @@ class Tasks:
             raise RuntimeError("Overlay passes aren't set up")
         from .overlay_engine import triggers
         from .overlay_engine.passes import drawn
+        from .overlay_engine.switch import engine
 
+        if engine(self.db) != "studio":
+            return "Skipped: Kometa draws overlays"
         await triggers.nightly_check(self.passes)
         libraries = drawn(self.db)
         return f"Queued overlay check for {len(libraries)} librar{'y' if len(libraries) == 1 else 'ies'}"

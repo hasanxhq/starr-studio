@@ -5,8 +5,10 @@ that can't be queued is logged.
 """
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
+
+from fastapi import HTTPException
 
 from ..arr import item_keys
 from ..db import get_setting, set_setting
@@ -21,7 +23,8 @@ log = logging.getLogger(__name__)
 
 PENDING = "overlays.pending_imports"
 PENDING_MAX = timedelta(hours=24)
-SEASON = "3"
+SEASON = "season"  # Plex /children names the type; "3" is only its number in queries
+PLEX_DOWN = (PlexUnavailable, ValueError, OSError, HTTPException)  # HTTPException: Plex not set up (kometa_plex)
 
 
 def _queue(passes: Passes, library: str, rating_keys: list[str] | None, reason: str) -> None:
@@ -31,13 +34,15 @@ def _queue(passes: Passes, library: str, rating_keys: list[str] | None, reason: 
         log.warning("Couldn't queue overlay pass on %s: %s", library, error)
 
 
-def _item_map(all_ids: list[tuple[str, dict[str, str]]]) -> dict[str, str]:
+def _item_map(all_ids: list[tuple[str, dict[str, str]]], plex_type: str) -> dict[str, str]:
+    """``item_keys``-style keys of one library's titles → rating key (movies by TMDb, shows by TVDb and TMDb)."""
     found: dict[str, str] = {}
     for rating_key, ids in all_ids:
-        if ids.get("tmdb"):
+        if plex_type == "movie" and ids.get("tmdb"):
             found[f"tmdb-movie:{ids['tmdb']}"] = rating_key
+        if plex_type == "show" and ids.get("tmdb"):
             found[f"tmdb-show:{ids['tmdb']}"] = rating_key
-        if ids.get("tvdb"):
+        if plex_type == "show" and ids.get("tvdb"):
             found[f"tvdb:{ids['tvdb']}"] = rating_key
     return found
 
@@ -53,7 +58,10 @@ async def after_imports(passes: Passes, kind: str, records: list[dict[str, Any]]
         return
     label = "Radarr" if kind == "radarr" else "Sonarr"
     plex_type = "movie" if kind == "radarr" else "show"
-    fresh = {key for record in records for key in item_keys(kind, record)}
+    # One pending entry per imported title: its keys joined by "|" (a show has a TVDb and a TMDb key), so a title
+    # found by either key leaves the list whole. The prefix says which app imported it.
+    prefix = f"{kind}|"
+    fresh = {prefix + "|".join(keys) for record in records if (keys := item_keys(kind, record))}
     pending: dict[str, str] = dict(get_setting(passes.db, PENDING) or {})
     for key in fresh:
         pending.setdefault(key, utc_text(now))
@@ -62,18 +70,18 @@ async def after_imports(passes: Passes, kind: str, records: list[dict[str, Any]]
         if parse_utc(first) < cutoff:
             log.info("Gave up waiting for %s in Plex after import (%s)", key, first)
             pending.pop(key, None)
-    if not pending or not drawn(passes.db):  # nothing to look for: an idle import poll leaves Plex alone
+    mine = sorted(entry for entry in pending if entry.startswith(prefix))
+    if not mine or not drawn(passes.db):  # nothing to look for: an idle import poll leaves Plex alone
         set_setting(passes.db, PENDING, pending if drawn(passes.db) else {})
         return
     try:
         server = passes.plex()
         libraries = {lib.key: lib for lib in await server.libraries()}
-    except (PlexUnavailable, ValueError, OSError) as error:
+    except PLEX_DOWN as error:
         set_setting(passes.db, PENDING, pending)
         log.warning("Couldn't read Plex for import overlays: %s", error)
         return
-    to_resolve = sorted(set(pending))
-    found_keys: set[str] = set()
+    found_entries: set[str] = set()
     for library in drawn(passes.db):
         try:
             section_key = await section_key_for_library(passes.settings, server, library)
@@ -81,29 +89,28 @@ async def after_imports(passes: Passes, kind: str, records: list[dict[str, Any]]
             if plex_lib is None or plex_lib.type != plex_type:
                 continue
             all_ids = await server.all_ids(section_key, plex_type)
-        except (PlexUnavailable, ValueError, OSError) as error:
+        except PLEX_DOWN as error:
             log.warning("Couldn't list %s for import overlays: %s", library, error)
             continue
-        lookup = _item_map(all_ids)
-        rating_keys: list[str] = []
-        titles_here = 0
-        for key in to_resolve:
-            rating_key = lookup.get(key)
-            if rating_key is None:
-                continue
-            titles_here += 1
-            found_keys.add(key)
-            rating_keys.append(rating_key)
-            if plex_type == "show":
+        lookup = _item_map(all_ids, plex_type)
+        titles: set[str] = set()
+        for entry in mine:
+            rating_key = next((lookup[key] for key in entry.split("|")[1:] if key in lookup), None)
+            if rating_key is not None:
+                titles.add(rating_key)
+                found_entries.add(entry)
+        rating_keys = set(titles)
+        if plex_type == "show":
+            for show_key in titles:
                 try:
-                    rating_keys.extend(await _season_keys(server, rating_key))
-                except (PlexUnavailable, ValueError, OSError) as error:
-                    log.warning("Couldn't list seasons for show %s in %s: %s", rating_key, library, error)
-        if rating_keys:
-            noun = "title" if titles_here == 1 else "titles"
-            _queue(passes, library, sorted(set(rating_keys)), f"{label} imported {titles_here} {noun}")
-    for key in found_keys:
-        pending.pop(key, None)
+                    rating_keys.update(await _season_keys(server, show_key))
+                except PLEX_DOWN as error:
+                    log.warning("Couldn't list seasons for show %s in %s: %s", show_key, library, error)
+        if titles:
+            noun = "title" if len(titles) == 1 else "titles"
+            _queue(passes, library, sorted(rating_keys), f"{label} imported {len(titles)} {noun}")
+    for entry in found_entries:
+        pending.pop(entry, None)
     set_setting(passes.db, PENDING, pending)
 
 
