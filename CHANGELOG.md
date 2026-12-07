@@ -99,6 +99,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Switching who draws overlays** no longer runs at the same time as Apply, Restore, or a pass. An import or the nightly check could upload Starr Studio's poster again while the switch was still putting originals back, and Kometa would then refuse to draw because that poster was Studio's. Those actions now wait until the switch finishes.
 - **Overlay studio:** clicking an anchor such as Middle left or Middle right no longer jumps the layer to the top. Studio read a cleared value as "top left" instead of Kometa's default; this hit ratings and any layer whose default isn't the top left.
 - **Overlay studio:** dropping a badge on the poster no longer sends it to the left when the layer was saved on the right (or to the top when saved at the bottom). Studio left out any value that matched the saved one, so Kometa's default took over.
 - **Ratings run:** Across and Down now match Kometa, which stacks ratings unless told otherwise. Down was drawn while Across showed as picked, and choosing Across did nothing. Screen readers read the Across button as "Run Down"; the control is now a labelled group.
