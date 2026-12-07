@@ -44,6 +44,11 @@ def today_start_utc(db: sqlite3.Connection, now: datetime) -> str:
 
 log = logging.getLogger(__name__)
 
+
+class CancelFailed(Exception):
+    """The app didn't stop the download, so the request stays as it was."""
+
+
 REQUESTS_SETTINGS = "requests.settings"
 # Before Seerr's connection lived in config.yml: url, encrypted key and proxy login. Carried into config.yml.
 REQUESTS_SEERR = "requests.seerr"
@@ -791,7 +796,8 @@ class RequestService:
             qp_id, rf_path = await self._resolve_arr_options(conn, "Radarr", radarr_settings.quality_profile, radarr_settings.root_folder, profile)
             starr_tag = await _ensure_starr_tag(self.http, conn, "/api/v3/tag")
 
-            lookup = await arr._get(self.http, conn, "/api/v3/movie/lookup/tmdb", {"tmdbId": tmdb_id})
+            # term=tmdb: rather than /movie/lookup/tmdb, which HolyArrs' Radarr API doesn't serve
+            lookup = await arr._get(self.http, conn, "/api/v3/movie/lookup", {"term": f"tmdb:{tmdb_id}"})
             movie_data = lookup[0] if isinstance(lookup, list) and lookup else (lookup if isinstance(lookup, dict) else None)
             if not movie_data or not isinstance(movie_data, dict):
                 return "failed", None, "Movie not found on TMDb"
@@ -1364,36 +1370,33 @@ class RequestService:
         return self.counts()
 
     async def _unmonitor_seerr_item(self, row: dict) -> None:
-        """Unmonitor what Seerr added to Radarr/Sonarr for a cancelled request, if it carries Studio's starr tag."""
+        """Unmonitor what Seerr added to Radarr/Sonarr for a cancelled request, if it carries Studio's starr tag. Raises when that fails."""
         item, media = row["item"], row["media"]
-        try:
-            if media == "movie":
-                conn = arr.connection(self.db, self.box, self.config, "radarr")
-                tmdb_id = item.split(":")[1] if ":" in item else None
-                if conn is None or not tmdb_id:
-                    return
-                found = await arr._get(self.http, conn, "/api/v3/movie", {"tmdbId": tmdb_id})
-                path = "/api/v3/movie"
-            else:
-                conn = arr.connection(self.db, self.box, self.config, "sonarr")
-                tvdb_id = item.removeprefix("tvdb:") if item.startswith("tvdb:") else None
-                if item.startswith("tmdb-show:"):
-                    tvdb_id = await self._tmdb_to_tvdb(item.removeprefix("tmdb-show:"))
-                if conn is None or not tvdb_id:
-                    return
-                found = await arr._get(self.http, conn, "/api/v3/series", {"tvdbId": tvdb_id})
-                path = "/api/v3/series"
-            entries = found if isinstance(found, list) else []
-            if not entries:
+        if media == "movie":
+            conn = arr.connection(self.db, self.box, self.config, "radarr")
+            tmdb_id = item.split(":")[1] if ":" in item else None
+            if conn is None or not tmdb_id:
                 return
-            entry = entries[0]
-            starr = await _ensure_starr_tag(self.http, conn, "/api/v3/tag")
-            if starr not in (entry.get("tags") or []) or not entry.get("monitored"):
-                return  # not Studio's to change, or already unmonitored
-            entry["monitored"] = False
-            await arr._put(self.http, conn, f"{path}/{entry['id']}", json=entry)
-        except Exception as error:
-            log.warning("Could not unmonitor %s after cancelling its Seerr request: %s", item, error)
+            found = await arr._get(self.http, conn, "/api/v3/movie", {"tmdbId": tmdb_id})
+            path = "/api/v3/movie"
+        else:
+            conn = arr.connection(self.db, self.box, self.config, "sonarr")
+            tvdb_id = item.removeprefix("tvdb:") if item.startswith("tvdb:") else None
+            if item.startswith("tmdb-show:"):
+                tvdb_id = await self._tmdb_to_tvdb(item.removeprefix("tmdb-show:"))
+            if conn is None or not tvdb_id:
+                return
+            found = await arr._get(self.http, conn, "/api/v3/series", {"tvdbId": tvdb_id})
+            path = "/api/v3/series"
+        entries = found if isinstance(found, list) else []
+        if not entries:
+            return
+        entry = entries[0]
+        starr = await _ensure_starr_tag(self.http, conn, "/api/v3/tag")
+        if starr not in (entry.get("tags") or []) or not entry.get("monitored"):
+            return  # not Studio's to change, or already unmonitored
+        entry["monitored"] = False
+        await arr._put(self.http, conn, f"{path}/{entry['id']}", json=entry)
 
     async def _follow_seerr(self, row: dict, now: datetime) -> None:
         """A Seerr request that hasn't reached Radarr/Sonarr: if Seerr marked it failed, retry it once, then fail it.
@@ -1528,6 +1531,35 @@ class RequestService:
         self.db.commit()
         return labelled_count
 
+    async def _stop_in_app(self, via: str, external_id: str | None, row: dict) -> None:
+        """Unmonitor the title (or delete Seerr's request) so it stops downloading. Raises when the app didn't."""
+        if not external_id:
+            return
+        if via in ("radarr", "sonarr"):
+            conn = arr.connection(self.db, self.box, self.config, via)
+            if conn:
+                path = f"/api/v3/movie/{external_id}" if via == "radarr" else f"/api/v3/series/{external_id}"
+                entry = await arr._get(self.http, conn, path)
+                if isinstance(entry, dict):
+                    entry["monitored"] = False
+                    await arr._put(self.http, conn, path, json=entry)
+        elif via == "seerr":
+            seerr_conn = self.load_seerr_connection()
+            if seerr_conn:
+                url = seerr_conn.url.rstrip("/")
+                headers = {"X-Api-Key": seerr_conn.api_key, "Accept": "application/json"}
+                auth = seerr_conn.login or httpx.USE_CLIENT_DEFAULT
+                response = await self.http.delete(f"{url}/api/v1/request/{external_id}", headers=headers, auth=auth, timeout=TIMEOUT)
+                if response.status_code not in (200, 204, 404):  # 404: already gone from Seerr
+                    raise arr.ArrProblem(f"It answered HTTP {response.status_code}", response.status_code)
+            # Deleting Seerr's request leaves what Seerr already added to Radarr/Sonarr monitored, so it would still
+            # download. Unmonitor it there, as a direct request's cancel does, when it carries Studio's starr tag.
+            await self._unmonitor_seerr_item(row)
+        elif via == "lidarr":
+            conn = lidarr_connection(self.db, self.box)
+            if conn:
+                await arr._put(self.http, conn, "/api/v1/album/monitor", json={"albumIds": [int(external_id)], "monitored": False})
+
     async def cancel(self, row_id: int, now: datetime) -> dict:
         row = self.db.execute("SELECT * FROM requests WHERE id = ?", (row_id,)).fetchone()
         if not row:
@@ -1538,51 +1570,13 @@ class RequestService:
 
         via = row_dict["via"]
         external_id = row_dict["external_id"]
-        if via == "radarr" and external_id:
-            conn = arr.connection(self.db, self.box, self.config, "radarr")
-            if conn:
-                try:
-                    movie = await arr._get(self.http, conn, f"/api/v3/movie/{external_id}")
-                    if isinstance(movie, dict):
-                        movie["monitored"] = False
-                        await arr._put(self.http, conn, f"/api/v3/movie/{external_id}", json=movie)
-                except Exception as e:
-                    log.warning("Could not unmonitor movie %s in Radarr: %s", external_id, e)
-        elif via == "sonarr" and external_id:
-            conn = arr.connection(self.db, self.box, self.config, "sonarr")
-            if conn:
-                try:
-                    series = await arr._get(self.http, conn, f"/api/v3/series/{external_id}")
-                    if isinstance(series, dict):
-                        series["monitored"] = False
-                        await arr._put(self.http, conn, f"/api/v3/series/{external_id}", json=series)
-                except Exception as e:
-                    log.warning("Could not unmonitor series %s in Sonarr: %s", external_id, e)
-        elif via == "seerr" and external_id:
-            seerr_conn = self.load_seerr_connection()
-            if seerr_conn:
-                try:
-                    url = seerr_conn.url.rstrip("/")
-                    headers = {"X-Api-Key": seerr_conn.api_key, "Accept": "application/json"}
-                    auth = seerr_conn.login or httpx.USE_CLIENT_DEFAULT
-                    await self.http.delete(f"{url}/api/v1/request/{external_id}", headers=headers, auth=auth, timeout=TIMEOUT)
-                except Exception as e:
-                    log.warning("Could not delete request %s in Seerr: %s", external_id, e)
-            # Deleting Seerr's request leaves what Seerr already added to Radarr/Sonarr monitored, so it would still
-            # download. Unmonitor it there, as a direct request's cancel does, when it carries Studio's starr tag.
-            await self._unmonitor_seerr_item(row_dict)
-        elif via == "lidarr" and external_id:
-            conn = lidarr_connection(self.db, self.box)
-            if conn:
-                try:
-                    await arr._put(
-                        self.http,
-                        conn,
-                        "/api/v1/album/monitor",
-                        json={"albumIds": [int(external_id)], "monitored": False},
-                    )
-                except Exception as e:
-                    log.warning("Could not unmonitor album %s in Lidarr: %s", external_id, e)
+        try:
+            await self._stop_in_app(via, external_id, row_dict)
+        except Exception as error:
+            if not (isinstance(error, arr.ArrProblem) and error.status == 404):  # 404: the app no longer has it
+                log.warning("Could not stop request %s in %s: %s", row_id, via, error)
+                app = {"radarr": "Radarr", "sonarr": "Sonarr", "seerr": "Seerr", "lidarr": "Lidarr"}.get(via, via)
+                raise CancelFailed(f"{app} didn't stop it, so it's still requested. Try again. ({error})") from None
 
         self.db.execute(
             "UPDATE requests SET status = 'cancelled', updated_at = ? WHERE id = ?",

@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 
 import { api, type AuthRequired, type GeneralSettings, type StudioLogLevel } from "../api";
 import { urlBase } from "../base";
+import { OverlayEngineCard } from "../components/OverlayEngineCard";
 import { Button, Card, Field, inputClass } from "../components/ui";
 import { timezoneOptions } from "../timezones";
 
@@ -394,6 +395,7 @@ export function SettingsGeneral() {
       <Timezone settings={settings} />
       <LogLevel settings={settings} />
       <Address settings={settings} />
+      <OverlayEngineCard />
     </div>
   );
 }
