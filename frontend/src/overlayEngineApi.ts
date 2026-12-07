@@ -1,5 +1,5 @@
-// Studio's own overlay engine (docs/plans/overlay-engine.md, Phase 3): style files, each library's chosen style,
-// the poster gallery, and apply / restore. Routes in starr_studio/overlay_engine_routes.py.
+// Studio's own overlay engine (docs/plans/overlay-engine.md, Phases 3–4): style files, each library's chosen style,
+// the poster gallery, apply / restore, and the editor's scene and samples. Routes in starr_studio/overlay_engine_routes.py.
 
 import { errorFrom, request, SIGNED_OUT_EVENT } from "./api";
 import { urlBase } from "./base";
@@ -19,6 +19,7 @@ export type StyleOption = {
   min?: number;
   max?: number;
   choices?: string[];
+  choice_labels?: Record<string, string>; // what to show for a choice; the choice itself where missing
   multiple?: boolean;
 };
 
@@ -63,7 +64,57 @@ export type ApplyBody = {
 
 export type PreviewBody = { rating_key: string; library?: string; style?: string; yaml?: string; values?: Record<string, unknown> };
 
+/** In a SceneItem's svg, where the poster's URL goes: editor/model/scene.ts sceneMarkup() fills it in. */
+export const POSTER_HREF = "studio-poster:";
+
+/** x, y, width, height in poster units (the poster is 1000 × 1500). */
+export type SceneBox = [number, number, number, number];
+
+/** One title in the editor: its SVG (each element in <g data-path="elements.1.children.0">) and each drawn element's
+ *  box by path. An element the style hides on this title has no box. error: Plex couldn't be read for this title. */
+export type SceneItem =
+  | { rating_key: string; title: string; year: number | null; thumb: string; svg: string; boxes: Record<string, SceneBox>; original: boolean; error?: undefined }
+  | { rating_key: string; error: string };
+
+export type SceneBody = { library: string; rating_keys: string[]; style?: string; yaml?: string; values?: Record<string, unknown> };
+
+export type Sample = { rating_key: string; title: string; year: number | null; thumb: string; traits: string[] };
+
+export type EngineName = "kometa" | "studio";
+export type EngineStatus = {
+  engine: EngineName; // draws every library's overlays
+  switching_to: EngineName | null; // a switch under way or unfinished
+  step: "restoring" | "kometa_run" | null;
+  done: number; // Studio posters put back so far
+  total: number;
+  run_id: number | null; // Kometa's overlays run for the switch
+  error: string | null; // why the switch stopped; starting it again picks up
+  busy: boolean;
+  kometa_libraries: string[]; // libraries with Kometa overlay files
+  studio_posters: number; // titles that carry Studio's poster now
+};
+
+export type PassAction = "apply" | "redraw" | "restore";
+export type PassInfo = {
+  library: string;
+  action: PassAction; // apply: draw what changed; redraw: every title again; restore: originals back
+  reason: string; // "Apply to library", "Radarr imported 2 titles", "Nightly check" …
+  titles: number | null; // titles asked for; null = the whole library
+  total: number; // titles in this pass, once it started
+  done: number;
+  counts: Record<string, number>; // outcomes by kind: draw, redraw, replaced, skip, excluded, restore, unchanged, error
+  errors: string[]; // up to 5 "Title: message"
+  started_at: number | null; // Unix seconds
+  finished_at: number | null;
+  error: string | null; // the whole pass failed
+};
+export type PassesStatus = { drawn: string[]; current: PassInfo | null; waiting: PassInfo[]; last: Record<string, PassInfo> };
+
 export const overlayEngine = {
+  engine: () => request<EngineStatus>("GET", `${BASE}/engine`),
+  passes: () => request<PassesStatus>("GET", `${BASE}/passes`),
+  startPass: (library: string, action: PassAction) => request<PassesStatus>("POST", `${BASE}/libraries/${enc(library)}/pass`, { action }),
+  switchEngine: (engine: EngineName) => request<EngineStatus>("POST", `${BASE}/engine`, { engine }),
   schema: () => request<Record<string, unknown>>("GET", `${BASE}/style-schema`),
   styles: {
     list: () => request<StyleSummary[]>("GET", `${BASE}/styles`),
@@ -96,6 +147,12 @@ export const overlayEngine = {
         `${BASE}/libraries/${enc(library)}/posters?start=${start}&size=${size}${q ? `&q=${enc(q)}` : ""}`,
       ),
   },
+  /** The editor's scene for 1–12 titles (see SceneItem). */
+  scene: (body: SceneBody) => request<{ items: SceneItem[] }>("POST", `${BASE}/scene`, body),
+  /** Up to count (≤ 12) varied titles to try a style on; traits say what kind each is, e.g. "resolution:4K", "rt:no". */
+  /** The untouched poster /preview draws on (WebP); use it for a scene item whose original is true. */
+  originalUrl: (library: string, ratingKey: string) => `${urlBase}/api/v1${BASE}/libraries/${enc(library)}/original/${enc(ratingKey)}`,
+  samples: (library: string, count = 12) => request<{ items: Sample[] }>("GET", `${BASE}/libraries/${enc(library)}/samples?count=${count}`),
   apply: (body: ApplyBody) => request<OutcomeList>("POST", `${BASE}/apply`, body),
   restore: (library: string, ratingKeys: string[], dryRun = true) =>
     request<OutcomeList>("POST", `${BASE}/restore`, { library, rating_keys: ratingKeys, dry_run: dryRun }),

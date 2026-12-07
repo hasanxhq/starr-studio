@@ -50,6 +50,7 @@ describe("The jobs drawer", () => {
   it("shows what runs, waits and finished, Bazarr-style, and stops a run", async () => {
     const calls = mockApi({
       "GET /jobs": () => ({ jobs: [running, queued, failed, done], at: "2026-10-30T15:17:00Z" }),
+      "GET /overlay-engine/passes": () => ({ drawn: ["Movies"], current: null, waiting: [], last: {} }),
       "POST /runs/6/cancel": () => ({ id: 6 }),
     });
     renderAt("/system/status");
@@ -73,8 +74,61 @@ describe("The jobs drawer", () => {
     await waitFor(() => expect(calls.some((c) => c.route === "POST /runs/6/cancel")).toBe(true));
   });
 
+  it("shows a running overlay pass with progress and how many wait", async () => {
+    mockApi({
+      "GET /jobs": () => ({ jobs: [], at: "2026-10-30T15:17:00Z" }),
+      "GET /overlay-engine/passes": () => ({
+        drawn: ["Movies"],
+        current: {
+          library: "Movies",
+          action: "redraw",
+          reason: "Redraw all",
+          titles: null,
+          total: 200,
+          done: 45,
+          counts: {},
+          errors: [],
+          started_at: 1_700_000_000,
+          finished_at: null,
+          error: null,
+        },
+        waiting: [
+          {
+            library: "TV Shows",
+            action: "apply",
+            reason: "Apply to library",
+            titles: null,
+            total: 0,
+            done: 0,
+            counts: {},
+            errors: [],
+            started_at: null,
+            finished_at: null,
+            error: null,
+          },
+        ],
+        last: {},
+      }),
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <JobsDrawer open onClose={() => {}} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const section = await screen.findByRole("region", { name: "Overlay passes" });
+    expect(within(section).getByText("Movies")).toBeInTheDocument();
+    expect(within(section).getByText("Redraw all: 45 of 200")).toBeInTheDocument();
+    expect(within(section).getByText("1 waiting")).toBeInTheDocument();
+  });
+
   it("clears finished jobs from the drawer, and closes with Escape", async () => {
-    mockApi({ "GET /jobs": () => ({ jobs: [failed, done], at: "2026-10-30T15:17:00Z" }) });
+    mockApi({
+      "GET /jobs": () => ({ jobs: [failed, done], at: "2026-10-30T15:17:00Z" }),
+      "GET /overlay-engine/passes": () => ({ drawn: [], current: null, waiting: [], last: {} }),
+    });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     function Harness() {
       const [open, setOpen] = useState(true);

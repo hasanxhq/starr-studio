@@ -126,8 +126,10 @@ The engine draws on several processor cores at once and uploads a few posters at
 ### 3.5 Maintainerr and Kometa
 
 - **Maintainerr's overlays win.** Studio doesn't draw on titles that are in Maintainerr's collections. When one leaves, Studio notices the poster change (3.4) and draws again.
-- **The switch is a setting:** Settings → Overlays has, for each library, "Overlays drawn by: Kometa / Starr Studio" (maintainer's request, 2026-11-10). Changing it runs the switch below after a confirmation that says how many posters will be redrawn. Kometa stays the default until a library is switched.
-- **Kometa:** switching a library to Studio's engine removes that library's `overlay_files` from config.yml (Studio owns the config), imports Kometa's originals, and redraws. Kometa's later runs skip overlays for that library, so they get faster. Switching back restores the originals and puts the old `overlay_files` back from the backup.
+- **The switch is one global setting** (decided 2026-12-06, replacing the per-library switch of 2026-11-10): Settings → General, "Overlays drawn by: Kometa / Starr Studio". Kometa stays the default. The Overlays page shows the chosen engine's page; the other engine's page isn't offered.
+- **Switching to Studio** first warns that every poster goes back to its original until Studio's style is applied. Then: Studio restores any posters of its own, sets `remove_overlays: true` on each library with `overlay_files` and queues an overlays-only Kometa run, which puts Kometa's originals back. When that run ends cleanly, Studio removes those libraries' `overlay_files` and `remove_overlays` from config.yml (keeping the removed blocks to put back later) and the engine is Studio. A run that fails leaves the switch unfinished, with a Retry. Studio draws nothing until a library's style is applied.
+- **Switching back to Kometa** warns the same way. Studio restores every poster it drew (its kept originals), puts the saved `overlay_files` back and queues an overlays-only Kometa run.
+- While the engine is Kometa, Studio's per-title Apply isn't offered; titles that still carry Studio's poster offer Restore, and `KometaOverlayHold` stays until they're restored.
 
 ### 3.6 Styles are YAML files
 
@@ -289,11 +291,27 @@ The style format (3.6) with its JSON Schema and loader; Modern streaming as the 
 ### Phase 4: the editor
 SVG canvas, snapping, undo, multi-select, layers, the 12-poster grid, and exact renders on idle.
 
+**Phase 4 split** (2026-11-26): (1) the contract below; then, in parallel, (2) the canvas, (3) the layers list and the element settings, (4) the sample grid and picker.
+
+**The contract** (task 1):
+- One renderer, on the server. `POST /scene {library, rating_keys (1–12), yaml | style, values}` gives each title's SVG, every element wrapped in `<g data-path="elements.1.children.0">` (its place in the file) with its box (x, y, width, height in poster units); the poster's href is `studio-poster:` for the browser to fill. While a hand drags, the browser moves that one node; when it lets go the file changes and the next scene arrives (debounced 80 ms); the exact JPEG from `/preview` comes a moment after the last change.
+- `GET /libraries/{library}/samples?count=12`: varied titles (4K and 1080p, HDR or not, with and without scores, new or not, Atmos or not), newest first among equals. Light and dark posters need each poster's brightness: later.
+- The editor edits the YAML text itself (`styleDoc.ts`, with the `yaml` package): comments stay, spacing is tidied on the first edit. Undo steps through versions of the file. A move keeps the edges an element is pinned to and its units; a row's or column's children are placed by it and reorder in the layers list instead.
+- `choice_labels` on a choice option: what the UI shows for each choice.
+- Saving writes the style file only. The editor opens from **Edit** on a user's style; shipped styles are duplicated first.
+- Left out: editing the options themselves (the YAML view does it), the user's own logos and fonts.
+
 ### Phase 5: switching over and automation
-The Settings → Overlays switch per library (3.5); triggers after imports; nightly check; the Maintainerr guard; Glassy and Minimal templates.
+Decided 2026-12-06: one global switch (3.5), season posters, episodes later.
+
+1. **The switch:** the global setting, the switch both ways with its warning and progress, finishing after Kometa's run, the Overlays page following the engine, Studio's tab header showing Studio's status.
+2. **Whole-library passes:** apply a library's style to every title as a background job (jobs drawer, progress, a title that fails doesn't stop the others), Redraw all, Restore all. The Maintainerr guard covers passes: titles in its collections are skipped, and one that leaves is drawn at the next pass.
+3. **Triggers:** a Radarr/Sonarr import draws that title once Plex has it; saving a library's style or options redraws that library (only titles whose fingerprint changed upload); a nightly check (a built-in task) redraws what changed and takes posters someone else replaced as new originals.
+4. **Season posters:** show libraries draw seasons too, with season facts (the episodes' resolution, audio and HDR; the season's own number and year). Episode thumbnails stay on the Later list: switching a library with Kometa episode overlays drops them, and the warning says so.
+5. **Glassy and Minimal** styles next to Modern streaming.
 
 ### Later
-TV seasons and episodes, more rating sources (MDBList, Trakt, Letterboxd), music album covers, per-title overrides, sharing templates.
+TV episodes, more rating sources (MDBList, Trakt, Letterboxd), music album covers, per-title overrides, sharing templates.
 
 ## 5. Decisions (accepted 2026-11-10)
 

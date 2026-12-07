@@ -3,6 +3,8 @@
 import time
 from dataclasses import dataclass
 
+import pytest
+
 from fakeplex import FakePlex
 
 from starr_studio import maintainerr
@@ -16,6 +18,12 @@ from tests.test_overlays import make_client
 APPLY = "/api/v1/overlay-engine/apply"
 RESTORE = "/api/v1/overlay-engine/restore"
 TITLES = "/api/v1/overlay-engine/titles"
+
+
+@pytest.fixture(autouse=True)
+def studio_engine(monkeypatch):
+    """These tests apply Studio's overlays, which needs Studio to be the engine."""
+    monkeypatch.setattr("starr_studio.overlay_engine.switch.engine", lambda db: "studio")
 
 
 @dataclass

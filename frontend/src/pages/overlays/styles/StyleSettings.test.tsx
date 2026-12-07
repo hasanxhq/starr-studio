@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 
 import { overlayEngine, type StyleDetail, type StyleSummary } from "../../../overlayEngineApi";
@@ -34,6 +35,7 @@ const copy: StyleDetail = { ...modern, id: "modern-copy", shipped: false, name: 
 
 function routes(extra: Record<string, (body: unknown) => unknown> = {}) {
   return {
+    "GET /overlay-engine/passes": () => ({ drawn: [], current: null, waiting: [], last: {} }),
     "GET /overlay-engine/styles": () => [modern, mine, broken],
     "GET /overlay-engine/libraries/Movies/style": () => ({ style: "modern", values: { accent: "#FF0000", band: 80 }, saved: true }),
     "GET /overlay-engine/styles/modern": () => ({ ...modern, yaml: "name: Modern Streaming\n" }),
@@ -48,7 +50,9 @@ function renderSettings() {
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
   render(
     <QueryClientProvider client={queryClient}>
-      <StyleSettings library="Movies" />
+      <MemoryRouter>
+        <StyleSettings library="Movies" />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return invalidate;
@@ -92,6 +96,7 @@ describe("StyleSettings", () => {
     await waitFor(() => expect(calls.find((c) => c.route === "PUT /overlay-engine/libraries/Movies/style")?.body).toEqual({ style: "modern", values: { accent: "#FF0000", ratings: ["imdb", "tmdb"], hdr: false } }));
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["overlay-engine", "posters", "Movies"] }));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["overlay-engine", "library-style", "Movies"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["overlay-engine", "passes"] });
   });
 
   it("shows the server's message when it refuses the save, and Reset restores the defaults", async () => {
@@ -210,5 +215,31 @@ describe("StyleSettings", () => {
     expect(calls.filter((c) => c.route === "PUT /overlay-engine/styles/mine").at(-1)?.body).toEqual({ yaml: "name: Mine 2\n" });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("button", { name: "Save file" })).toBeDisabled();
+  });
+});
+
+describe("StyleSettings drawn library hint", () => {
+  it("says saving redraws the library when Studio keeps it drawn", async () => {
+    mockApi(routes({ "GET /overlay-engine/passes": () => ({ drawn: ["Movies"], current: null, waiting: [], last: {} }) }));
+    renderSettings();
+    await radio(/Modern Streaming/);
+    expect(screen.getByText("Saving redraws Movies's posters.")).toBeInTheDocument();
+  });
+});
+
+describe("StyleSettings choice labels and Edit", () => {
+  it("shows a choice's label and links a user style to the editor", async () => {
+    mockApi(
+      routes({
+        "GET /overlay-engine/styles": () => [{ ...modern, options: { ratings: { ...modern.options.ratings, choice_labels: { imdb: "IMDb" } } } }, mine],
+        "GET /overlay-engine/libraries/Movies/style": () => ({ style: "mine", values: {}, saved: true }),
+      }),
+    );
+    renderSettings();
+    const edit = await screen.findByRole("link", { name: "Edit" });
+    expect(edit.getAttribute("href")).toBe("/overlays/editor/mine?library=Movies");
+    fireEvent.click(await radio(/Modern Streaming/));
+    expect(await screen.findByRole("checkbox", { name: "IMDb" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Edit" })).toBeNull(); // shipped: duplicate first
   });
 });

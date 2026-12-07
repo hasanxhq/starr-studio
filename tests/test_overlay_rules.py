@@ -83,6 +83,8 @@ def test_braces_in_title():
     ("audio", {"audio_codec": "DTS-HD MA", "channels": "7.1", "dts_x": True}, "DTS:X 7.1"),
     ("audio", {"audio_codec": "DD+"}, "DD+"), ("audio", {}, None),
     ("hdr", {"hdr": "HDR10"}, "HDR10"), ("hdr", {}, None), ("title", {}, "T"),
+    ("season", {"season_number": 2}, "Season 2"), ("season", {"season_number": 0}, "Specials"), ("season", {}, None),
+    ("show_title", {"show_title": "Severance"}, "Severance"), ("show_title", {}, None),
 ])
 def test_placeholder_text(name, kw, expected):
     assert placeholder_text(name, facts(**kw)) == expected
@@ -105,6 +107,22 @@ def test_matches():
     assert m({"not": {"any": [{"resolution": "SD"}]}}, f)
 
 
+def test_season_matches():
+    season = facts(type="season", title="Season 2", season_number=2, show_title="Severance")
+    assert m({"type": "season"}, season) and not m({"type": "season"})
+    assert m({"season_number": {"min": 2}}, season) and not m({"season_number": 1}, season)
+    assert m({"season_number": 0}, facts(type="season", season_number=0))  # Specials
+
+
+def test_season_text_is_left_out_on_a_movie():
+    style = load_style(
+        "studio_style: 1\nname: x\nelements:\n"
+        "  - { type: text, text: '{show_title}: {season}', size: 10, box: { left: 0, top: 0 }, show_when: { season_number: { min: 1 } } }\n"
+    )
+    assert texts(resolve(style, facts(type="season", title="Season 2", season_number=2, show_title="Severance"))) == ["Severance: Season 2"]
+    assert resolve(style, MOONLIGHT) == []
+
+
 def test_added_within_days():
     assert m({"added_within_days": 14}, facts(added_at=NOW - 14 * DAY)) and not m({"added_within_days": 14}, facts(added_at=NOW - 14 * DAY - 1))
     assert not m({"added_within_days": 0}, facts(added_at=NOW)) and not m({"added_within_days": 14})
@@ -118,3 +136,20 @@ def test_option():
 
 def test_has_a_zero_score():
     assert m({"has": "rt_critic"}, facts(rt_critic=0)) and not m({"has": "rt_critic"}, facts())
+
+
+def test_resolved_elements_carry_their_place_in_the_file():
+    from starr_studio.overlay_engine.facts import TitleFacts
+    from starr_studio.overlay_engine.rules import resolve
+    from starr_studio.overlay_engine.style import load_style
+
+    style = load_style(
+        "studio_style: 1\nname: x\nelements:\n"
+        "  - { type: rect, box: { left: 0, top: 0, width: 1, height: 1 }, show_when: { has: imdb } }\n"
+        "  - type: row\n    box: { left: 0, top: 0 }\n    children:\n"
+        "      - { type: text, text: '{imdb}', size: 10 }\n"
+        "      - { type: text, text: hi, size: 10 }\n"
+    )
+    elements = resolve(style, TitleFacts(rating_key="1", type="movie", title="t"))
+    assert [e._path for e in elements] == ["elements.1"]
+    assert [c._path for c in elements[0].children] == ["elements.1.children.1"]

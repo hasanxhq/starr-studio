@@ -261,6 +261,7 @@ def test_restoring_the_oldest_backup_when_thirty_are_kept(tmp_path, kometa):
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["restored"] == ["Movies.yml"] and body["validation"]["ok"]
+        assert oldest_id in [b["id"] for b in client.get("/api/v1/backups").json()["backups"]]  # still there to restore again
     assert (kometa / "config" / "Movies.yml").read_text() == expected
 
 

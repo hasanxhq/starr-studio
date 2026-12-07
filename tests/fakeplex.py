@@ -10,6 +10,7 @@ from PIL import Image
 _OVERLAY_FIXTURES = Path(__file__).parent / "fixtures" / "overlay_facts"
 OVERLAY_METADATA: dict = json.loads((_OVERLAY_FIXTURES / "metadata.json").read_text())
 OVERLAY_LISTING: list = json.loads((_OVERLAY_FIXTURES / "listing.json").read_text())
+OVERLAY_SHOWS: dict = json.loads((_OVERLAY_FIXTURES / "shows.json").read_text())  # shows, their seasons and episodes
 
 
 def overlay_poster(colour: tuple[int, int, int] = (40, 90, 160)) -> bytes:
@@ -64,6 +65,9 @@ class FakePlex:
         self.MUSIC: dict[str, dict[str, list[dict]]] = {}  # music section key -> Plex type ("8", "9", "10") -> its items
         self.OVERLAY_METADATA = {k: dict(v) for k, v in OVERLAY_METADATA.items()}
         self.OVERLAY_LISTING = [dict(m) for m in OVERLAY_LISTING]
+        self.SEASONS: dict[str, list[dict]] = {}  # section key -> its seasons, as /all?type=3 lists them
+        self.CHILDREN: dict[str, list[dict]] = {}  # rating key -> what /children gives (a show's seasons, a season's episodes)
+        self.LEAVES: dict[str, list[dict]] = {}  # show rating key -> every episode, as /allLeaves gives them
         self.posters = {k: overlay_poster() for k in OVERLAY_METADATA}
         self.poster_versions = {k: 1_700_000_000 for k in OVERLAY_METADATA}
         self.uploads: list[tuple[str, bytes]] = []
@@ -87,6 +91,28 @@ class FakePlex:
         self.COLLECTIONS.setdefault(key, [])
         self.LABELS.setdefault(key, [])
         self.SIZES[key] = len(self.OVERLAY_LISTING)
+
+    def add_overlay_show_section(self, key: str = "91", title: str = "Overlay shows") -> None:
+        """Show section backed by ``fixtures/overlay_facts/shows.json``: shows, their seasons and every season's episodes."""
+        if not any(s["key"] == key for s in self.SECTIONS):
+            self.SECTIONS = [*self.SECTIONS, {"key": key, "title": title, "type": "show"}]
+        self.COLLECTIONS.setdefault(key, [])
+        self.LABELS.setdefault(key, [])
+        shows = [dict(s) for s in OVERLAY_SHOWS["shows"]]
+        seasons = [dict(s) for s in OVERLAY_SHOWS["seasons"]]
+        episodes = {parent: [dict(e) for e in items] for parent, items in OVERLAY_SHOWS["episodes"].items()}
+        self.TITLES = {**self.TITLES, key: shows}  # the class default is shared
+        self.SIZES = {**self.SIZES, key: len(shows)}
+        self.SEASONS[key] = seasons
+        self.CHILDREN.update(episodes)
+        for show in shows:
+            own = [s for s in seasons if str(s.get("parentRatingKey")) == show["ratingKey"]]
+            self.CHILDREN[show["ratingKey"]] = own
+            self.LEAVES[show["ratingKey"]] = [e for s in own for e in episodes.get(s["ratingKey"], [])]
+        for meta in (*shows, *seasons):
+            self.OVERLAY_METADATA[meta["ratingKey"]] = meta
+            self.posters.setdefault(meta["ratingKey"], overlay_poster())
+            self.poster_versions.setdefault(meta["ratingKey"], 1_700_000_000)
 
     def add_music_section(self, key: str = "3", title: str = "Music") -> None:
         """Add a music library (Plex type "artist") with two artists, three albums and four tracks."""
@@ -389,6 +415,11 @@ class FakePlex:
                     page = found[start : start + size]
                     return httpx.Response(200, json={"MediaContainer": {"size": len(page), "totalSize": len(found), "offset": start, "Metadata": page}})
                 return httpx.Response(200, json={"MediaContainer": {"size": 0, "totalSize": self.SIZES.get(key, 0), "Metadata": []}})
+            if what == "all" and request.url.params.get("type") == "3":  # every season in a show section
+                found = self.SEASONS.get(key, [])
+                start, size = int(request.url.params.get("X-Plex-Container-Start", "0")), int(request.url.params.get("X-Plex-Container-Size", str(len(found) or 1)))
+                page = found[start : start + size]
+                return httpx.Response(200, json={"MediaContainer": {"size": len(page), "totalSize": len(found), "offset": start, "Metadata": page}})
             if what == "all" and request.url.params.get("type") in ("1", "2") and "addedAt>>" not in request.url.params:
                 if request.url.params.get("X-Plex-Container-Size", "0") != "0":  # a page of titles
                     title = request.url.params.get("title", "").lower()
@@ -436,6 +467,10 @@ class FakePlex:
                 ver = self.poster_versions[parts[2]]
                 meta["thumb"] = f"/library/metadata/{parts[2]}/thumb/{ver}"
             return httpx.Response(200, json={"MediaContainer": {"size": 1, "Metadata": [meta]}})
+        if len(parts) == 4 and parts[1] == "metadata" and parts[3] in ("children", "allLeaves"):
+            found = (self.CHILDREN if parts[3] == "children" else self.LEAVES).get(parts[2])
+            if found is not None:
+                return httpx.Response(200, json={"MediaContainer": {"size": len(found), "Metadata": found}})
         if len(parts) == 3 and parts[1] == "metadata" and parts[2] in self.COLLECTION_META:
             meta = next(c for c in self.COLLECTIONS["1"] if c["ratingKey"] == parts[2]) | self.COLLECTION_META[parts[2]] | {"type": "collection"}
             return httpx.Response(200, json={"MediaContainer": {"size": 1, "Metadata": [meta]}})

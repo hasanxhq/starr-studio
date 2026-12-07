@@ -13,6 +13,7 @@ from ..runner import RunHeld
 from ..settings import Settings
 from ..wanted import MODE_PARTS
 from .apply import studio_posters
+from .switch import engine
 
 
 async def section_key_for_library(settings: Settings, server: PlexServer, library: str) -> str:
@@ -40,8 +41,8 @@ class KometaOverlayHold:
     async def before_run(self, request: RunRequest, say: Any) -> None:
         if "overlays" not in MODE_PARTS.get(request.mode, MODE_PARTS["all"]):
             return None
-        if not studio_posters(self.db):
-            return None
+        if not studio_posters(self.db) or engine(self.db) == "studio":
+            return None  # while Studio draws, EngineSwitch keeps Kometa's overlays out of every run
         server = kometa_plex(self.settings, self.http)
         try:
             for name in _libraries_in_run(self.settings, request):

@@ -17,6 +17,9 @@ from .arr import Arr
 from .generated_sync import GeneratedFiles
 from .maintainerr import Maintainerr
 from .overlay_engine.kometa_hold import KometaOverlayHold
+from .overlay_engine import triggers
+from .overlay_engine.passes import Passes
+from .overlay_engine.switch import EngineSwitch
 from . import log_redaction, network, studio_log
 from .arr_routes import router as arr_router
 from .network import NetworkTransport
@@ -45,6 +48,7 @@ from .jobs import router as jobs_router
 from .logs_routes import router as logs_router
 from .maintainerr_routes import router as maintainerr_router
 from .notifications_routes import router as notifications_router
+from .plex_routes import kometa_plex
 from .plex_routes import router as plex_router
 from .ready_made_routes import needs_count, plex_is_configured
 from .ready_made_routes import router as ready_made_router
@@ -163,9 +167,18 @@ def create_app(
         )
         app.state.requests.after_labelling = lambda: rebuild_arrived(app.state.db, runner)
         app.state.requests.start()
-        app.state.arr.on_imports = app.state.requests.on_imports
+        app.state.passes = Passes(app.state.db, settings, app.state.http, lambda: kometa_plex(settings, app.state.http))
+        app.state.passes.start()
+        app.state.tasks.passes = app.state.passes  # the nightly overlay check (tasks.py)
+
+        async def on_imports(kind, records, now):
+            app.state.requests.on_imports(kind, records, now)
+            await triggers.after_imports(app.state.passes, kind, records, now)
+
+        app.state.arr.on_imports = on_imports
         maintainerr = Maintainerr(app.state.db, app.state.http, app.state.secrets, settings.kometa_config, settings.kometa_entry.parent if settings.kometa_entry else None)
         app.state.maintainerr = maintainerr
+        app.state.passes.maintainerr = maintainerr
         maintainerr.runner = runner
         runner.extra_env = lambda: network.kometa_env(app.state.db, app.state.secrets, settings.data_dir)
         if app.state.writer is not None:
@@ -174,6 +187,10 @@ def create_app(
         runner.hooks.append(GeneratedFiles(app.state.db, settings, app.state.writer, app.state.http))
         runner.hooks.append(maintainerr)
         runner.hooks.append(KometaOverlayHold(app.state.db, settings, app.state.http))
+        app.state.engine_switch = EngineSwitch(app.state.db, settings, app.state.writer, runner, app.state.http, lambda: kometa_plex(settings, app.state.http))
+        app.state.engine_switch.recover()
+        app.state.engine_switch.passes = app.state.passes  # no switch while a pass draws
+        runner.hooks.append(app.state.engine_switch)  # finishes a switch to Studio after Kometa's run
         runner.hooks.append(WantedRecorder(app.state.db, runner, settings.kometa_config, kometa_root))
         runner.hooks.append(ReadyMadeRecorder(app.state.db, runner, settings, app.state.http, tasks))
         runner.hooks.append(MissingRequester(app.state.db, app.state.writer, app.state.requests))  # after WantedRecorder fills `wanted`
@@ -198,6 +215,7 @@ def create_app(
             await tasks.stop()
             await app.state.requests.stop()
             await app.state.arr.stop()
+            await app.state.passes.stop()
             await maintainerr.stop()
             await runner.stop()
             await app.state.http.aclose()

@@ -402,7 +402,7 @@ class ConfigWriter:
             restored = [self.resolve(relative) for relative in entry["files"]]
             removed = [self.resolve(relative) for relative in entry["new_files"]]
             restored_text = {path: (folder / self.relative(path)).read_text(encoding="utf-8") for path in restored}
-            before = backups.take_backup(self.backup_root, self.config_dir.resolve(), restored + removed, f"Before restoring the backup from {entry['created']}")
+            before = backups.take_backup(self.backup_root, self.config_dir.resolve(), restored + removed, f"Before restoring the backup from {entry['created']}", keep_also=folder)
             for path, text in restored_text.items():
                 path.parent.mkdir(parents=True, exist_ok=True)
                 write_atomic(path, text)

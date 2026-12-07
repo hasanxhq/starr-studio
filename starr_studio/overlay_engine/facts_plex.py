@@ -5,9 +5,11 @@ import dataclasses
 import json
 import sqlite3
 import time
+from collections import Counter
 
 from starr_studio.overlay_engine.editions import edition as edition_from_metadata
 from starr_studio.overlay_engine.facts import TitleFacts
+from starr_studio.overlay_engine.titles import season_keys
 from starr_studio.plex_library import PlexServer
 
 _MAX_FETCH = 8
@@ -133,11 +135,58 @@ def _ratings(metadata: dict) -> tuple[float | None, int | None, int | None, floa
     return imdb, rt_critic, rt_audience, tmdb
 
 
-def facts_from_metadata(m: dict) -> TitleFacts:
-    """One ``/library/metadata/{key}`` Metadata dict → facts."""
+def _media_facts(m: dict) -> dict:
+    """The media facts of one movie or episode, from its own file.
+
+    HDR, Atmos and DTS:X are only in the streams, and Plex's children listings may carry the Media summary fields
+    without them (``includeElements=Stream`` asks for them): then those three facts stay unknown for the episode.
+    """
+    media = (m.get("Media") or [{}])[0]
+    summary_codec = media.get("audioCodec")
+    return {
+        "resolution": _resolution(media),
+        "hdr": _hdr(_first_video_stream(m)),
+        "audio_codec": _audio_codec_name(summary_codec, media.get("audioProfile")),
+        "channels": _channels(media.get("audioChannels")),
+        "atmos": bool(summary_codec) and _atmos_on_summary_track(m, summary_codec),
+        "dts_x": bool(summary_codec) and _dts_x_on_summary_track(m, summary_codec),
+    }
+
+
+# Best value first, so a tie between two equally common episode values takes the better one (facts.py's own order).
+_BETTER = {
+    "resolution": ("4K", "1080P", "720P", "576P", "480P", "SD"),
+    "hdr": ("DOLBY VISION", "HDR10+", "HDR10", "HLG", "HDR"),
+    "audio_codec": ("TRUEHD", "DD+", "DD", "DTS-HD MA", "DTS-HD HRA", "DTS", "AAC", "FLAC", "OPUS", "PCM", "MP3"),
+    "channels": ("7.1", "5.1", "2.0", "1.0"),
+}
+
+
+def _commonest(values: list, better: tuple[str, ...]) -> str | None:
+    """The most common of the values that are known, a tie going to the better one (anything unlisted ranks last)."""
+    counts = Counter(v for v in values if v is not None)
+    if not counts:
+        return None
+    return min(counts, key=lambda v: (-counts[v], better.index(v) if v in better else len(better)))
+
+
+def media_from_episodes(episodes: list[dict]) -> dict:
+    """A season's or show's media facts from its episodes: the commonest value each, Atmos and DTS:X when most episodes have them."""
+    each = [_media_facts(e) for e in episodes]
+    with_audio = [f for f in each if f["audio_codec"] is not None]
+    facts = {key: _commonest([f[key] for f in each], better) for key, better in _BETTER.items()}
+    return facts | {key: sum(1 for f in with_audio if f[key]) * 2 > len(with_audio) for key in ("atmos", "dts_x")}
+
+
+def facts_from_metadata(m: dict, episodes: list[dict] | None = None, show: dict | None = None) -> TitleFacts:
+    """One ``/library/metadata/{key}`` Metadata dict → facts.
+
+    ``episodes`` are the episodes a show's or season's media facts come from (``media_from_episodes``); ``show`` is a
+    season's show, which lends it the ratings and content rating Plex doesn't keep on a season.
+    """
     rating_key = str(m["ratingKey"])
     kind = m.get("type") or "movie"
-    title_type: str = "movie" if kind == "movie" else "show"
+    title_type: str = kind if kind in ("movie", "season") else "show"
     year = int(m["year"]) if m.get("year") is not None else None
     added_at = int(m["addedAt"]) if m.get("addedAt") is not None else None
     updated_at = int(m["updatedAt"]) if m.get("updatedAt") is not None else None
@@ -146,21 +195,18 @@ def facts_from_metadata(m: dict) -> TitleFacts:
     runtime_minutes = round(duration / 60000) if duration else None
     edition = edition_from_metadata(m)
     imdb, rt_critic, rt_audience, tmdb = _ratings(m)
+    season_number = int(m["index"]) if title_type == "season" and m.get("index") is not None else None
+    show_title = str(m["parentTitle"]) if title_type == "season" and m.get("parentTitle") else None
 
-    resolution = hdr = audio_codec = channels = None
-    atmos = dts_x = False
+    if title_type == "season":
+        if year is None and m.get("parentYear") is not None:
+            year = int(m["parentYear"])
+        if show is not None:
+            if (imdb, rt_critic, rt_audience, tmdb) == (None, None, None, None):
+                imdb, rt_critic, rt_audience, tmdb = _ratings(show)
+            content_rating = content_rating or show.get("contentRating") or None
 
-    if title_type == "movie":
-        media = (m.get("Media") or [{}])[0]
-        resolution = _resolution(media)
-        hdr = _hdr(_first_video_stream(m))
-        summary_codec = media.get("audioCodec")
-        audio_codec = _audio_codec_name(summary_codec, media.get("audioProfile"))
-        channels = _channels(media.get("audioChannels"))
-        if summary_codec:
-            atmos = _atmos_on_summary_track(m, summary_codec)
-            dts_x = _dts_x_on_summary_track(m, summary_codec)
-    # shortcut: shows have no library-level media summary; episode facts are gathered later.
+    media = _media_facts(m) if title_type == "movie" else media_from_episodes(episodes or [])
 
     return TitleFacts(
         rating_key=rating_key,
@@ -169,12 +215,12 @@ def facts_from_metadata(m: dict) -> TitleFacts:
         year=year,
         added_at=added_at,
         updated_at=updated_at,
-        resolution=resolution,
-        hdr=hdr,
-        audio_codec=audio_codec,
-        atmos=atmos,
-        dts_x=dts_x,
-        channels=channels,
+        resolution=media["resolution"],
+        hdr=media["hdr"],
+        audio_codec=media["audio_codec"],
+        atmos=media["atmos"],
+        dts_x=media["dts_x"],
+        channels=media["channels"],
         edition=edition,
         imdb=imdb,
         rt_critic=rt_critic,
@@ -182,6 +228,8 @@ def facts_from_metadata(m: dict) -> TitleFacts:
         tmdb=tmdb,
         content_rating=content_rating,
         runtime_minutes=runtime_minutes,
+        season_number=season_number,
+        show_title=show_title,
     )
 
 
@@ -222,6 +270,26 @@ async def _fetch_metadata(server: PlexServer, rating_key: str) -> dict:
     return (container.get("Metadata") or [{}])[0]
 
 
+async def _fetch_episodes(server: PlexServer, rating_key: str, what: str) -> list[dict]:
+    """A season's episodes (``children``) or every episode of a show (``allLeaves``), in one request."""
+    container = await server._get(f"/library/metadata/{rating_key}/{what}", {"includeElements": "Stream"})
+    return [m for m in container.get("Metadata") or [] if m.get("type") == "episode"]
+
+
+async def _facts_of(server: PlexServer, metadata: dict) -> TitleFacts:
+    """Facts for one title, reading the episodes a show or season needs (one request each) and a season's show."""
+    rating_key = str(metadata["ratingKey"])
+    kind = metadata.get("type")
+    if kind == "show":
+        return facts_from_metadata(metadata, await _fetch_episodes(server, rating_key, "allLeaves"))
+    if kind == "season":
+        episodes = await _fetch_episodes(server, rating_key, "children")
+        parent = metadata.get("parentRatingKey")
+        show = await _fetch_metadata(server, str(parent)) if parent is not None else None
+        return facts_from_metadata(metadata, episodes, show=show)
+    return facts_from_metadata(metadata)
+
+
 async def title_facts(
     server: PlexServer,
     db: sqlite3.Connection,
@@ -234,7 +302,7 @@ async def title_facts(
         if cached is not None:
             return cached
     metadata = await _fetch_metadata(server, rating_key)
-    facts = facts_from_metadata(metadata)
+    facts = await _facts_of(server, metadata)
     library_key = str(metadata.get("librarySectionID") or "")
     if not library_key:
         row = db.execute("SELECT library_key FROM overlay_facts WHERE rating_key = ?", (rating_key,)).fetchone()
@@ -251,7 +319,8 @@ async def library_facts(
     library_type: str,
 ) -> dict[str, TitleFacts]:
     listing = await server._all(library_key, library_type)
-    keys = {str(m["ratingKey"]) for m in listing}
+    # Seasons are drawn too and cached here by rating key, so keep their rows: only titles Plex no longer has go.
+    keys = {str(m["ratingKey"]) for m in listing} | (set(await season_keys(server, library_key)) if library_type == "show" else set())
     if keys:
         placeholders = ",".join("?" * len(keys))
         db.execute(
@@ -271,7 +340,7 @@ async def library_facts(
             return rating_key, cached
         async with sem:
             metadata = await _fetch_metadata(server, rating_key)
-        facts = facts_from_metadata(metadata)
+            facts = await _facts_of(server, metadata)
         _save_cache(db, library_key, facts)
         return rating_key, facts
 

@@ -2,7 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from starr_studio.app import create_app
-from starr_studio.auth import check_password, hash_password, is_local
+from starr_studio.auth import check_password, hash_password, is_local, local_host_name
 from starr_studio.settings import Settings
 
 LOCAL = ("192.168.1.20", 50000)
@@ -39,6 +39,35 @@ def set_up_sign_in(client, required="enabled"):
 )
 def test_local_addresses(host, proxied, local):
     assert is_local(host, proxied) is local
+
+
+@pytest.mark.parametrize(
+    ("host", "local"),
+    [
+        ("192.168.1.20:8484", True),
+        ("[::1]:8484", True),
+        ("localhost:8484", True),
+        ("starr-studio:8484", True),  # a Docker or LAN name with no dot
+        ("nas.local", True),
+        ("nas.home.arpa:8484", True),
+        ("evil.example:8484", False),  # DNS rebinding: a public name pointed at Studio's LAN address
+        ("evil.example.", False),
+        (None, True),  # not a browser
+    ],
+)
+def test_local_host_names(host, local):
+    assert local_host_name(host) is local
+
+
+def test_a_public_host_name_is_never_local(tmp_path):
+    """A hostile page that points its domain at Studio's LAN address must not get in as local (DNS rebinding)."""
+    with make_client(tmp_path) as local:
+        assert local.get("/api/v1/status", headers={"Host": "evil.example:8484"}).status_code == 401
+        assert local.get("/api/v1/status", headers={"Host": "192.168.1.20:8484"}).status_code == 200
+        set_up_sign_in(local, required="disabled_for_local")
+        local.post("/api/v1/auth/logout")
+        assert local.get("/api/v1/settings/general", headers={"Host": "evil.example:8484"}).status_code == 401
+        assert local.get("/api/v1/settings/general").status_code == 200
 
 
 def test_passwords_are_hashed():
