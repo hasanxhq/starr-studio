@@ -16,6 +16,8 @@ export const PLACEHOLDER_KEYS = [
   "tmdb",
   "content_rating",
   "runtime",
+  "season",
+  "show_title",
 ] as const;
 
 export const FACT_NAMES = [
@@ -35,6 +37,7 @@ export const FACT_NAMES = [
   "tmdb",
   "content_rating",
   "runtime_minutes",
+  "season_number",
 ] as const;
 
 export const LOGOS = ["imdb", "rt_fresh", "rt_rotten", "rt_audience_upright", "rt_audience_spilled", "tmdb"] as const;
