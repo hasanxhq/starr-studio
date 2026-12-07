@@ -53,6 +53,19 @@ def engine(db: sqlite3.Connection) -> Engine:
     return state(db)["engine"]
 
 
+SWITCHING = "An overlay engine switch is in progress. Wait for it to finish."
+
+
+def switching_message(db: sqlite3.Connection) -> str | None:
+    """Why poster changes must wait, or None when no switch is going.
+
+    Restoring and a pass (or Apply / Restore) both upload posters. An import or the nightly check can queue a pass
+    while the restore is still walking the library, so Studio's overlay goes back up on titles the switch already put
+    back. The switch then says Kometa draws, and Kometa's overlay run waits because those posters are Studio's again.
+    """
+    return SWITCHING if state(db)["switching_to"] else None
+
+
 def _save(db: sqlite3.Connection, **changes: Any) -> dict[str, Any]:
     current = state(db) | changes
     set_setting(db, SETTING, current)
