@@ -91,6 +91,8 @@ class FakeMockEnvironment:
         self.seerr_answer_202 = False  # Seerr's NoSeasonsAvailableError
 
         self.plex = FakePlex()
+        # Instance copy: labelling tests append titles; the class list is shared with test_list_sources.tmdb_client.
+        self.plex.TITLES = {key: list(movies) for key, movies in FakePlex.TITLES.items()}
         self.requests: list[httpx.Request] = []
         self._next_id = 100
         self.delay: float = 0.0
@@ -622,6 +624,57 @@ async def test_seerr_202_no_seasons_left_becomes_exists_with_a_note(env):
     )
     assert again.skipped == 1
     assert again.requested == 1
+
+
+@pytest.mark.anyio
+async def test_tmdb_show_mapping_reuses_cached_client(env):
+    """Repeated _tmdb_to_tvdb for the same id makes only one TMDb HTTP call (note 7)."""
+    service, mock, db, box, config, client = env
+    await service._tmdb_to_tvdb("1399")
+    await service._tmdb_to_tvdb("1399")
+    tmdb_calls = [r for r in mock.requests if r.url.host == "api.themoviedb.org"]
+    assert len(tmdb_calls) == 1
+
+
+@pytest.mark.anyio
+async def test_daily_cap_only_counts_requested(env):
+    """Exists in Radarr must not use the daily cap; only titles actually sent count (note 11)."""
+    service, mock, db, box, config, client = env
+    settings = service.load_settings()
+    settings.enabled = True
+    service.save_settings(settings)
+    mock.radarr_movies[1] = {"id": 1, "tmdbId": 1, "title": "M1", "tags": []}
+    mock.radarr_movies[2] = {"id": 2, "tmdbId": 2, "title": "M2", "tags": []}
+
+    outcome = await service.request(
+        [
+            Item(item="tmdb-movie:1", title="M1"),
+            Item(item="tmdb-movie:2", title="M2"),
+            Item(item="tmdb-movie:3", title="M3"),
+            Item(item="tmdb-movie:4", title="M4"),
+        ],
+        library="Movies",
+        collection_id=1,
+        now=T0,
+        cap=2,
+    )
+    assert outcome.exists == 2
+    assert outcome.requested == 2
+    assert outcome.capped == 0
+
+
+@pytest.mark.anyio
+async def test_refresh_queue_uses_large_page_size(env):
+    service, mock, db, box, config, client = env
+    settings = service.load_settings()
+    settings.enabled = True
+    service.save_settings(settings)
+    await service.request([Item(item="tmdb-movie:603", title="The Matrix")], library="Movies", collection_id=1, now=T0)
+    mock.requests.clear()
+    await service.refresh(T0 + timedelta(minutes=1))
+    queue_calls = [r for r in mock.requests if r.url.path == "/api/v3/queue" and "radarr" in str(r.url)]
+    assert len(queue_calls) == 1
+    assert queue_calls[0].url.params.get("pageSize") == "1000"
 
 
 @pytest.mark.anyio
