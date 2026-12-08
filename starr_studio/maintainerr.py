@@ -216,6 +216,17 @@ class Maintainerr:
         collections = parse_collections(await self._call("GET", "/api/collections", url, auth=auth))
         return {"collections": len(collections), "overlays_enabled": await self._overlays_enabled(collections, url, auth)}
 
+    async def overlays_finished_at(self) -> float | None:
+        """When Maintainerr's last overlay run finished (Unix time). None while one runs, after one failed, or before its
+        first since it started: those can't say its overlays are off the titles that left its collections."""
+        status = await self._call("GET", "/api/overlays/status")
+        if not isinstance(status, dict) or status.get("status") in ("running", "error") or not status.get("lastRun"):
+            return None
+        try:
+            return datetime.fromisoformat(str(status["lastRun"]).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+
     # --- The snapshot ------------------------------------------------------------------
 
     async def refresh(self) -> Snapshot:

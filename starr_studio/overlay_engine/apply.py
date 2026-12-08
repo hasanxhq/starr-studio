@@ -134,7 +134,7 @@ async def apply(
 
     async def step(rating_key: str) -> Outcome:
         if rating_key in excluded:
-            return Outcome(rating_key, "", "excluded", "In a Maintainerr collection, so Maintainerr's overlay stays.", False)
+            return Outcome(rating_key, "", "excluded", "Maintainerr's overlay is on it (or not taken off yet), so Studio leaves it alone.", False)
         return await _apply_one(ctx, rating_key, style, style_name, values, dry_run=dry_run, force=force)
 
     return await _each(rating_keys, step)
