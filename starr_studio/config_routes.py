@@ -17,6 +17,7 @@ from .config_sections import (
     new_file_for_library,
     new_playlist_file,
     read_document,
+    read_library_option,
     read_section,
     set_library_default,
     set_library_defaults,
@@ -28,7 +29,18 @@ from .config_sections import (
 )
 from .config_write import ConfigWriter, Edit, SaveRefused
 from .db import get_setting, set_setting
-from .kometa_files import ConfigReader, KometaConfig, Library, Reference, mask_secrets, settings_defaults, setup_steps, unavailable_sources
+from .kometa_files import (
+    ConfigReader,
+    KometaConfig,
+    Library,
+    Reference,
+    mask_mapping,
+    mask_secrets,
+    restore_masked_values,
+    settings_defaults,
+    setup_steps,
+    unavailable_sources,
+)
 from .runs_routes import get_db
 from .settings import Settings
 
@@ -95,7 +107,7 @@ async def config_library(name: str, reader: Reader) -> dict:
     library = next((lib for lib in config.libraries if lib.name == name), None)
     if library is None:
         raise HTTPException(404, f"There's no library called {name!r} in config.yml")
-    return asdict(library) | {"counts": _counts(library)}
+    return mask_mapping(asdict(library) | {"counts": _counts(library)})
 
 
 @router.get("/config/file")
@@ -351,7 +363,16 @@ async def save_library_operations(library: str, body: LibraryOperationsIn, write
 @router.put("/config/libraries/{library}/settings")
 async def save_library_settings(library: str, body: LibrarySettingsIn, writer: Writer) -> dict:
     """A library's ``settings:`` overrides from the Operations tab. Empty ``values`` removes the section."""
-    return await _write_call(set_library_settings(writer, library, body.base, body.values))
+    current = read_library_option(writer.config_path, library, "settings")
+    if not isinstance(current, dict):
+        current = {}
+    if mask_mapping(current) != body.base:
+        raise HTTPException(
+            409,
+            SaveRefused(409, f"The settings for {library} in config.yml changed since you opened them. Reload to see the new ones.").detail(),
+        )
+    values = restore_masked_values(body.values, current)
+    return await _write_call(set_library_settings(writer, library, current, values))
 
 
 @router.get("/config/edit")
