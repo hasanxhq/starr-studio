@@ -11,7 +11,7 @@ Group titles into collections, give them posters and overlays, and let Radarr, S
 
 > **Unofficial.** Starr Studio is an independent project. It is not made by, endorsed by, or affiliated with the Kometa team. It runs an unmodified Kometa install and never changes Kometa's code.
 
-**Status: alpha.** It's new and has only been tested on one setup, so expect rough edges. It edits your Kometa config, and Kometa changes your Plex library. Studio backs up every file it changes, and you can restore from System → Backup. First Beta release coming soon - the old alpha is no longer representative of the current state of the project. Will be cleaning up soon.
+**Status: beta.** It has only been tested on one setup so far, so expect rough edges. It edits your Kometa config, and Kometa changes your Plex library. Studio backs up every file it changes, and you can restore from System → Backup.
 
 ## What it does
 
@@ -41,14 +41,24 @@ Group titles into collections, give them posters and overlays, and let Radarr, S
 
 ## Run it with Docker (WSL2 or Linux)
 
-There's no published image yet, so you build it from this repository:
+Save this as `compose.yaml` in an empty folder, then run `mkdir -p config && docker compose up -d`:
 
-```bash
-git clone https://github.com/hasanxhq/starr-studio.git
-cd starr-studio
-mkdir -p config
-docker compose up -d --build
+```yaml
+services:
+  starr-studio:
+    image: ghcr.io/hasanxhq/starr-studio:beta
+    container_name: starr-studio
+    user: "1000:1000"   # your user's id -u and id -g
+    environment:
+      TZ: Europe/London
+    ports:
+      - "8484:8484"
+    volumes:
+      - ./config:/config
+    restart: unless-stopped
 ```
+
+`beta` follows the latest beta; pin a version such as `0.1.0-beta.1` to stay on one. To build the image yourself instead, clone this repository and run `docker compose up -d --build` with its own `compose.yaml`.
 
 Then open http://localhost:8484, and first-run setup takes it from there. `config/` becomes Kometa's config folder inside the container. Keep the repo and `config/` on WSL's own disk rather than under `/mnt/c`.
 
