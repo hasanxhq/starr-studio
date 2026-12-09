@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.1] - 2026-12-10
+
 ### Changed
 
 - **Ratings overlay:** a new ratings layer starts with IMDb and Rotten Tomatoes (the score Plex already has, so no API key), and an empty rating slot says **None (no badge)** instead of "Kometa's default", since Kometa draws nothing there.
