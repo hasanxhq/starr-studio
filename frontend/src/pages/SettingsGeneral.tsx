@@ -55,8 +55,13 @@ export function SignIn({ settings }: { settings: GeneralSettings }) {
         <p className="text-sm text-muted">
           {configured
             ? "Studio asks for this username and password on its login page."
-            : "Not set up yet: Studio only answers this computer and your local network, without asking who you are. Set a username and password before you reach it from anywhere else."}
+            : "Not set up yet: Studio lets addresses it counts as local in without asking who you are. Set a username and password before the port is open to other machines."}
         </p>
+        <p className="text-sm text-muted" aria-label="Sign-in address">
+          Studio sees you as <span className="font-mono text-text">{settings.you?.address ?? "unknown"}</span> (
+          {settings.you?.local ? "local" : "not local"}).
+        </p>
+        <p className="text-sm text-muted">If another device shows the same address, Studio can't tell your network from the internet: keep a sign-in on.</p>
         <Field
           label="Authentication required"
           hint={!settings.auth.allow_local ? "Turned off by STUDIO_ALLOW_LOCAL=false: every address signs in, including local ones." : undefined}

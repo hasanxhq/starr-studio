@@ -148,6 +148,8 @@ First-run setup opens automatically. It will ask for:
 
 By default, Studio lets in requests from loopback and the private network without asking who they are, until a username and password are set. On a shared machine or seedbox, other users are on that network too.
 
+The same rule applies in Docker. If Settings → General shows the same private address for every device (including one off your LAN), the container cannot tell local visitors from the internet: set sign-in before you publish the port, or use `STUDIO_ALLOW_LOCAL=false`.
+
 On a seedbox, use [`deploy/install-seedbox.sh`](../deploy/install-seedbox.sh), which does all of this for you (see [the Ultra.cc guide](seedboxes/ultra.md)). By hand, set sign-in **before the first start**:
 
 ```bash
