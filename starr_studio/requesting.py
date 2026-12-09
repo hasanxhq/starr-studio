@@ -288,7 +288,7 @@ async def probe_seerr_connection(http: httpx.AsyncClient, conn: SeerrConnection)
     return {"title": title, "version": version}
 
 
-test_seerr_connection = probe_seerr_connection
+QUEUE_PAGE = {"pageSize": "1000"}
 
 
 @dataclass(frozen=True)
@@ -307,28 +307,48 @@ class SeerrServer:
         return next((pid for pid, pname in self.profiles if pname.casefold() == wanted), None)
 
 
-async def _seerr_request(http: httpx.AsyncClient, conn: SeerrConnection, path: str, *, post: bool = False) -> Any:
+async def _seerr_request(
+    http: httpx.AsyncClient,
+    conn: SeerrConnection,
+    path: str,
+    *,
+    post: bool = False,
+    delete: bool = False,
+    json: dict[str, Any] | None = None,
+) -> Any:
     try:
-        request = http.post if post else http.get
-        res = await request(
-            f"{conn.url.rstrip('/')}{path}",
+        if delete:
+            request = http.delete
+        elif post:
+            request = http.post
+        else:
+            request = http.get
+        call = dict(
             headers={"X-Api-Key": conn.api_key, "Accept": "application/json"},
             auth=conn.login or httpx.USE_CLIENT_DEFAULT,
             timeout=TIMEOUT,
         )
+        if post:
+            call["json"] = json
+        res = await request(f"{conn.url.rstrip('/')}{path}", **call)
     except httpx.TimeoutException:
         raise ArrProblem(f"Seerr didn't answer within {TIMEOUT:g} s") from None
     except httpx.HTTPError as error:
         raise ArrProblem(f"Can't connect to Seerr: {error}") from None
     if res.status_code in (401, 403):
         raise ArrProblem("Seerr rejected the API key")
-    ok = (200, 201) if post else (200,)
+    if delete:
+        if res.status_code == 404:
+            return None
+        ok = (200, 204)
+    else:
+        ok = (200, 201) if post else (200,)
     if res.status_code not in ok:
-        raise ArrProblem(f"Seerr answered HTTP {res.status_code}")
+        raise ArrProblem(f"Seerr answered HTTP {res.status_code}", res.status_code)
     try:
         return res.json()
     except ValueError:
-        if post:
+        if post or delete:
             return None
         raise ArrProblem("Seerr's answer wasn't JSON") from None
 
@@ -423,6 +443,8 @@ class RequestService:
         self._task: asyncio.Task | None = None
         self._carrying = asyncio.Lock()
         self._requesting = asyncio.Lock()
+        self._tmdb_details: tmdb_details.TMDbDetails | None = None
+        self._tmdb_apikey: str | None = None
         # Called after each check; the app uses it to rebuild collections whose requested titles reached Plex.
         self.after_labelling: Callable[[], object] | None = None
 
@@ -489,7 +511,7 @@ class RequestService:
         return SeerrConnection(url=url, api_key=key, login=login)
 
     async def test_seerr(self, conn: SeerrConnection) -> dict:
-        return await test_seerr_connection(self.http, conn)
+        return await probe_seerr_connection(self.http, conn)
 
     def connected(self) -> dict[str, bool]:
         radarr = arr.connection(self.db, self.box, self.config, "radarr") is not None
@@ -530,59 +552,43 @@ class RequestService:
     def _tmdb_client(self) -> tmdb_details.TMDbDetails | None:
         apikey = (read_section(self.config, "tmdb") or {}).get("apikey")
         if not apikey:
+            self._tmdb_details = None
+            self._tmdb_apikey = None
             return None
+        key = str(apikey)
+        if self._tmdb_details is not None and self._tmdb_apikey == key:
+            return self._tmdb_details
         data_dir = self.data_dir or (self.config.parent if self.config else Path("."))
-        return tmdb_details.TMDbDetails(self.http, str(apikey), data_dir)
+        self._tmdb_details = tmdb_details.TMDbDetails(self.http, key, data_dir)
+        self._tmdb_apikey = key
+        return self._tmdb_details
 
     async def _tmdb_to_tvdb(self, tmdb_id: str) -> str | None:
         tmdb = self._tmdb_client()
-        if tmdb is not None:
-            try:
-                data = await tmdb._get(f"tv:{tmdb_id}:external_ids", f"/tv/{tmdb_id}/external_ids")
-                if isinstance(data, dict) and data.get("tvdb_id"):
-                    return str(data["tvdb_id"])
-            except Exception:
-                pass
-        apikey = (read_section(self.config, "tmdb") or {}).get("apikey")
-        if apikey:
-            try:
-                res = await self.http.get(
-                    f"https://api.themoviedb.org/3/tv/{tmdb_id}/external_ids",
-                    params={"api_key": apikey},
-                    timeout=TIMEOUT,
-                )
-                if res.status_code == 200:
-                    data = res.json()
-                    if isinstance(data, dict) and data.get("tvdb_id"):
-                        return str(data["tvdb_id"])
-            except Exception:
-                pass
+        if tmdb is None:
+            return None
+        try:
+            data = await tmdb._get(f"tv:{tmdb_id}:external_ids", f"/tv/{tmdb_id}/external_ids")
+            if isinstance(data, dict) and data.get("tvdb_id"):
+                return str(data["tvdb_id"])
+        except Exception:
+            pass
+        finally:
+            tmdb.save()
         return None
 
     async def _tvdb_to_tmdb(self, tvdb_id: str) -> str | None:
         tmdb = self._tmdb_client()
-        if tmdb is not None:
-            try:
-                found = await tmdb.tmdb_id({"tvdb": tvdb_id}, is_movie=False)
-                if found:
-                    return str(found)
-            except Exception:
-                pass
-        apikey = (read_section(self.config, "tmdb") or {}).get("apikey")
-        if apikey:
-            try:
-                res = await self.http.get(
-                    f"https://api.themoviedb.org/3/find/{tvdb_id}",
-                    params={"api_key": apikey, "external_source": "tvdb_id"},
-                    timeout=TIMEOUT,
-                )
-                if res.status_code == 200:
-                    data = res.json()
-                    results = data.get("tv_results") or []
-                    if results and results[0].get("id"):
-                        return str(results[0]["id"])
-            except Exception:
-                pass
+        if tmdb is None:
+            return None
+        try:
+            found = await tmdb.tmdb_id({"tvdb": tvdb_id}, is_movie=False)
+            if found:
+                return str(found)
+        except Exception:
+            pass
+        finally:
+            tmdb.save()
         return None
 
     async def _show_alt_item(self, item: str) -> str | None:
@@ -1030,6 +1036,22 @@ class RequestService:
         self.db.commit()
         return cursor.lastrowid
 
+    def _fail_not_connected(
+        self,
+        outcome: RequestOutcome,
+        it: Item,
+        media: str,
+        library: str,
+        collection_id: int | None,
+        now: datetime,
+        alt_item: str | None,
+        via: str,
+        message: str,
+    ) -> None:
+        self._record(it.item, media, it.title, it.year, library, collection_id, via, None, "failed", message, now, alt_item=alt_item)
+        outcome.failed += 1
+        outcome.items.append(RequestItemResult(item=it.item, status="failed", error=message))
+
     async def request(
         self,
         items: list[Item],
@@ -1094,8 +1116,6 @@ class RequestService:
                 seen_in_batch.add(it.item)
                 if alt_item:
                     seen_in_batch.add(alt_item)
-                if remaining_cap is not None:
-                    remaining_cap -= 1
 
                 # Parse media and raw id
                 if it.item.startswith("tmdb-movie:"):
@@ -1122,10 +1142,7 @@ class RequestService:
                     via_record = "lidarr"
                     lidarr_conn = lidarr_connection(self.db, self.box)
                     if lidarr_conn is None:
-                        error_msg = "Lidarr isn't connected"
-                        self._record(it.item, media, it.title, it.year, library, collection_id, via_record, None, "failed", error_msg, now, alt_item=alt_item)
-                        outcome.failed += 1
-                        outcome.items.append(RequestItemResult(item=it.item, status="failed", error=error_msg))
+                        self._fail_not_connected(outcome, it, media, library, collection_id, now, alt_item, via_record, "Lidarr isn't connected")
                         continue
                     status, external_id, error_msg, stored_title, found_year = await self._request_lidarr(
                         lidarr_conn, lidarr_options(self.db), kind_id[1]
@@ -1138,6 +1155,8 @@ class RequestService:
                         active_items.add(it.item)
                         if alt_item:
                             active_items.add(alt_item)
+                        if remaining_cap is not None:
+                            remaining_cap -= 1
                     elif status == "exists":
                         outcome.exists += 1
                     elif status == "failed":
@@ -1158,12 +1177,7 @@ class RequestService:
                 if target_app == "seerr":
                     seerr_conn = self.load_seerr_connection()
                     if seerr_conn is None:
-                        error_msg = "Seerr isn't connected"
-                        status = "failed"
-                        external_id = None
-                        self._record(it.item, media, it.title, it.year, library, collection_id, "seerr", None, status, error_msg, now, alt_item=alt_item)
-                        outcome.failed += 1
-                        outcome.items.append(RequestItemResult(item=it.item, status=status, error=error_msg))
+                        self._fail_not_connected(outcome, it, media, library, collection_id, now, alt_item, "seerr", "Seerr isn't connected")
                         continue
                     via_record = "seerr"
                     if media not in seerr_choice:
@@ -1174,24 +1188,14 @@ class RequestService:
                     via_record = "radarr"
                     radarr_conn = arr.connection(self.db, self.box, self.config, "radarr")
                     if radarr_conn is None:
-                        error_msg = "Radarr isn't connected"
-                        status = "failed"
-                        external_id = None
-                        self._record(it.item, media, it.title, it.year, library, collection_id, via_record, None, status, error_msg, now, alt_item=alt_item)
-                        outcome.failed += 1
-                        outcome.items.append(RequestItemResult(item=it.item, status=status, error=error_msg))
+                        self._fail_not_connected(outcome, it, media, library, collection_id, now, alt_item, via_record, "Radarr isn't connected")
                         continue
                     status, external_id, error_msg = await self._request_radarr(radarr_conn, settings.radarr, it, kind_id, profile)
                 else:  # sonarr
                     via_record = "sonarr"
                     sonarr_conn = arr.connection(self.db, self.box, self.config, "sonarr")
                     if sonarr_conn is None:
-                        error_msg = "Sonarr isn't connected"
-                        status = "failed"
-                        external_id = None
-                        self._record(it.item, media, it.title, it.year, library, collection_id, via_record, None, status, error_msg, now, alt_item=alt_item)
-                        outcome.failed += 1
-                        outcome.items.append(RequestItemResult(item=it.item, status=status, error=error_msg))
+                        self._fail_not_connected(outcome, it, media, library, collection_id, now, alt_item, via_record, "Sonarr isn't connected")
                         continue
                     status, external_id, error_msg = await self._request_sonarr(sonarr_conn, settings.sonarr, it, kind_id, profile)
 
@@ -1201,6 +1205,8 @@ class RequestService:
                     active_items.add(it.item)
                     if alt_item:
                         active_items.add(alt_item)
+                    if remaining_cap is not None:
+                        remaining_cap -= 1
                 elif status == "exists":
                     outcome.exists += 1
                 elif status == "failed":
@@ -1220,15 +1226,15 @@ class RequestService:
         lidarr_conn = lidarr_connection(self.db, self.box)
 
         radarr_queue_movie_ids = await _fetch_arr_queue_ids(
-            self.http, radarr_conn, service="Radarr", path="/api/v3/queue", params={"includeMovie": "true"},
+            self.http, radarr_conn, service="Radarr", path="/api/v3/queue", params={**QUEUE_PAGE, "includeMovie": "true"},
             id_field="movieId", nested_field="movie",
         )
         sonarr_queue_series_ids = await _fetch_arr_queue_ids(
-            self.http, sonarr_conn, service="Sonarr", path="/api/v3/queue", params={"includeSeries": "true"},
+            self.http, sonarr_conn, service="Sonarr", path="/api/v3/queue", params={**QUEUE_PAGE, "includeSeries": "true"},
             id_field="seriesId", nested_field="series",
         )
         lidarr_queue_album_ids = await _fetch_arr_queue_ids(
-            self.http, lidarr_conn, service="Lidarr", path="/api/v1/queue", params=None,
+            self.http, lidarr_conn, service="Lidarr", path="/api/v1/queue", params=dict(QUEUE_PAGE),
             id_field="albumId", as_int=True,
         )
 
@@ -1546,12 +1552,11 @@ class RequestService:
         elif via == "seerr":
             seerr_conn = self.load_seerr_connection()
             if seerr_conn:
-                url = seerr_conn.url.rstrip("/")
-                headers = {"X-Api-Key": seerr_conn.api_key, "Accept": "application/json"}
-                auth = seerr_conn.login or httpx.USE_CLIENT_DEFAULT
-                response = await self.http.delete(f"{url}/api/v1/request/{external_id}", headers=headers, auth=auth, timeout=TIMEOUT)
-                if response.status_code not in (200, 204, 404):  # 404: already gone from Seerr
-                    raise arr.ArrProblem(f"It answered HTTP {response.status_code}", response.status_code)
+                try:
+                    await _seerr_request(self.http, seerr_conn, f"/api/v1/request/{external_id}", delete=True)
+                except ArrProblem as problem:
+                    if problem.status != 404:  # already gone from Seerr
+                        raise
             # Deleting Seerr's request leaves what Seerr already added to Radarr/Sonarr monitored, so it would still
             # download. Unmonitor it there, as a direct request's cancel does, when it carries Studio's starr tag.
             await self._unmonitor_seerr_item(row)

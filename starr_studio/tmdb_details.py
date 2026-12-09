@@ -38,6 +38,7 @@ class TMDbDetails:
         self.apikey = apikey
         self.path = data_dir / CACHE
         self._cache: dict[str, Any] | None = None
+        self._changed = False  # answers fetched since the last save
         self._limit = asyncio.Semaphore(PARALLEL)
 
     def _load(self) -> dict[str, Any]:
@@ -50,10 +51,11 @@ class TMDbDetails:
         return self._cache
 
     def save(self) -> None:
-        if self._cache is None:
+        if self._cache is None or not self._changed:
             return
         try:
             write_atomic(self.path, json.dumps(self._cache))
+            self._changed = False
         except OSError as error:
             log.warning("Couldn't keep TMDb's answers: %s", error)
 
@@ -75,6 +77,7 @@ class TMDbDetails:
         else:
             data = response.json()
         cache[key] = {"at": time.time(), "data": data}
+        self._changed = True
         return data
 
     async def tmdb_id(self, ids: dict[str, str], is_movie: bool) -> str | None:

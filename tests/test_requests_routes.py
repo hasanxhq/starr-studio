@@ -401,7 +401,8 @@ def test_arrived_today_beyond_limit_and_timezone(test_setup):
     set_setting(db, TIMEZONE, "UTC")
 
     now = datetime.now(UTC)
-    today_import = utc_text(now - timedelta(hours=2))
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_import = utc_text(midnight + (now - midnight) / 2)  # earlier today, even just after midnight
     yesterday_import = utc_text(now - timedelta(days=1))
     old_request = utc_text(datetime(2020, 1, 1, tzinfo=UTC))
 
