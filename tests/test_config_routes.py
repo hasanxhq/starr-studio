@@ -53,6 +53,64 @@ def test_overlay_defaults_refuses_an_empty_layers_list(tmp_path, kometa):
     assert response.status_code == 422
 
 
+LIBRARY_SECRETS_TEXT = """\
+libraries:
+  Movies:
+    collection_files:
+      - file: config/Movies.yml
+    plex:
+      url: http://plex:32400
+      token: plex-lib-secret
+    radarr:
+      url: http://radarr:7878
+      token: radarr-lib-secret
+"""
+
+LIBRARY_SETTINGS_SECRETS_TEXT = """\
+libraries:
+  Movies:
+    collection_files:
+      - file: config/Movies.yml
+    settings:
+      sync_mode: append
+      plex:
+        url: http://plex:32400
+        token: plex-lib-secret
+      radarr:
+        url: http://radarr:7878
+        token: radarr-lib-secret
+"""
+
+
+def test_library_get_masks_settings_tokens(tmp_path, kometa):
+    config = kometa / "config" / "config.yml"
+    config.write_text(LIBRARY_SECRETS_TEXT)
+    (kometa / "config" / "Movies.yml").write_text("collections: {}\n")
+    with make_client(tmp_path, kometa) as client:
+        body = client.get("/api/v1/config/libraries/Movies").json()
+    assert body["settings"]["plex"]["url"] == "http://plex:32400"
+    assert body["settings"]["plex"]["token"] == "••••"
+    assert body["settings"]["radarr"]["token"] == "••••"
+    assert "plex-lib-secret" not in str(body)
+    assert "radarr-lib-secret" not in str(body)
+
+
+def test_library_settings_save_keeps_masked_tokens(tmp_path, kometa):
+    config = kometa / "config" / "config.yml"
+    config.write_text(LIBRARY_SETTINGS_SECRETS_TEXT)
+    (kometa / "config" / "Movies.yml").write_text("collections: {}\n")
+    with make_client(tmp_path, kometa) as client:
+        opened = client.get("/api/v1/config/libraries/Movies").json()
+        base = opened["settings"]["settings"]
+        values = {**base, "sync_mode": "sync"}
+        saved = client.put("/api/v1/config/libraries/Movies/settings", json={"base": base, "values": values})
+    assert saved.status_code == 200 and saved.json()["validation"]["ok"] is True
+    text = config.read_text()
+    assert "token: plex-lib-secret" in text
+    assert "token: radarr-lib-secret" in text
+    assert "sync_mode: sync" in text
+
+
 def test_overlay_defaults_refuses_an_unknown_name(tmp_path, kometa):
     with make_client(tmp_path, kometa) as client:
         response = client.put(

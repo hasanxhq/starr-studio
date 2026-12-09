@@ -577,6 +577,52 @@ def unmask_secrets(text: str, secrets: list[str]) -> str:
     return restored
 
 
+_SECRET_NAME_SET = frozenset(name.lower() for name in _SECRET_KEY_NAMES)
+_URL_LOGIN = re.compile(r"^([a-z][a-z0-9+.-]*://[^/@:\s]*:)[^/@\s]+@", re.IGNORECASE)
+
+
+def _secret_key(name: str) -> bool:
+    return name.lower() in _SECRET_NAME_SET
+
+
+def _mask_string_credentials(text: str) -> str:
+    masked = text
+    for pattern in SECRET_URL_PARTS:
+        masked = pattern.sub(lambda match: f"{match['key']}{BARE_MASK}", masked)
+    return _URL_LOGIN.sub(rf"\g<1>{BARE_MASK}@", masked)
+
+
+def _mask_data(value: Any, key: str | None = None) -> Any:
+    if isinstance(value, dict):
+        return {name: _mask_data(item, name) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_mask_data(item) for item in value]
+    if isinstance(value, str):
+        if key and _secret_key(key):
+            return BARE_MASK
+        return _mask_string_credentials(value)
+    return value
+
+
+def mask_mapping(value: Any) -> Any:
+    """Hide secrets in plain data (dicts from config.yml) the same way mask_secrets hides them in YAML text."""
+    return _mask_data(value)
+
+
+def restore_masked_values(values: dict, current: dict) -> dict:
+    """Put real secrets back where the form still carries the mask from mask_mapping."""
+    restored: dict = {}
+    for key, value in values.items():
+        cur = current.get(key) if isinstance(current, dict) else None
+        if isinstance(value, dict):
+            restored[key] = restore_masked_values(value, cur if isinstance(cur, dict) else {})
+        elif isinstance(cur, str) and isinstance(value, str) and _mask_data(cur, key) == value:
+            restored[key] = cur
+        else:
+            restored[key] = value
+    return restored
+
+
 def settings_defaults(kometa_root: Path | None) -> dict[str, Any]:
     """What Kometa uses for each ``settings:`` key that config.yml leaves out, read from the installed Kometa's modules/config.py.
 
