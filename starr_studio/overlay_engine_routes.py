@@ -240,10 +240,16 @@ async def start_pass(library: str, body: PassRequest, request: Request, settings
     return request.app.state.passes.status()
 
 
+def _not_switching(db) -> None:
+    if message := engine_switch.switching_message(db):
+        raise HTTPException(409, message)
+
+
 @router.post("/apply")
 async def apply(body: ApplyRequest, request: Request, settings: AppSettings) -> dict:
     if engine_switch.engine(request.app.state.db) != "studio":
         raise HTTPException(409, "Kometa draws overlays. Switch to Starr Studio in Settings → General to apply Studio's.")
+    _not_switching(request.app.state.db)
     ctx = await _context(request, settings, body.library)
     style, style_name, values = _load_style(settings, request, body.style, body.yaml, body.values, body.library)
     await _validate_rating_keys(ctx.server, ctx.library_key, body.rating_keys)
@@ -263,6 +269,7 @@ async def apply(body: ApplyRequest, request: Request, settings: AppSettings) -> 
 
 @router.post("/restore")
 async def restore_route(body: RestoreRequest, request: Request, settings: AppSettings) -> dict:
+    _not_switching(request.app.state.db)
     ctx = await _context(request, settings, body.library)
     if body.all:
         rating_keys = studio_posters(ctx.db, ctx.library_key)

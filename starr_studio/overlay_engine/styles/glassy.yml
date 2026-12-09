@@ -1,0 +1,120 @@
+# Glassy: frosted-glass panels for scores and quality/sound, with a small frosted resolution badge.
+# Shipped with Starr Studio (read-only). Duplicate it in the overlay studio to make your own.
+studio_style: 1
+name: Glassy
+description: Frosted-glass panels for scores, quality and sound, plus a small frosted resolution badge.
+canvas: poster
+
+options:
+  tint:     { type: colour, default: "#0E0E12", label: Glass tint }
+  accent:   { type: colour, default: "#0284C7", label: Accent colour }
+  frost:    { type: percent, default: 50, label: Glass tint opacity }
+  new_days: { type: number, default: 14, min: 0, max: 365, label: Show NEW for how many days (0 = never) }
+  ratings:  { type: choice, multiple: true, default: [imdb, rt_critic, rt_audience], choices: [imdb, rt_critic, rt_audience, tmdb], label: Ratings,
+              choice_labels: { imdb: IMDb, rt_critic: Rotten Tomatoes critics, rt_audience: Rotten Tomatoes audience, tmdb: TMDb } }
+
+elements:
+  # Accent frosted NEW pill on recent additions.
+  - id: new
+    type: text
+    text: NEW
+    font: Inter ExtraBold
+    size: 34
+    box: { left: 40, top: 40 }
+    blur_behind: { radius: 12, tint: $accent, tint_opacity: 0.78 }
+    background:
+      stroke: { colour: "#FFFFFF", width: 2, opacity: 0.42 }
+      radius: 26
+      padding: [14, 28]
+    show_when: { added_within_days: $new_days }
+
+  # Small frosted badge for the resolution in the top-right.
+  - id: resolution
+    type: text
+    text: "{resolution}"
+    font: Inter Bold
+    size: 34
+    box: { right: 40, top: 40 }
+    blur_behind: { radius: 14, tint: $tint, tint_opacity: $frost }
+    background:
+      stroke: { colour: "#FFFFFF", width: 2, opacity: 0.28 }
+      radius: 26
+      padding: [14, 26]
+    show_when: { has: resolution }
+
+  # Frosted glass dock carrying the chosen ratings above the bottom pill row.
+  - id: scores
+    type: group
+    box: { left: 40, right: 40, bottom: 116, height: 86 }
+    show_when:
+      any:
+        - { has: imdb, option: { ratings: imdb } }
+        - { has: rt_critic, option: { ratings: rt_critic } }
+        - { has: rt_audience, option: { ratings: rt_audience } }
+        - { has: tmdb, option: { ratings: tmdb } }
+    children:
+      - id: scores_glass
+        type: rect
+        box: { left: 0, right: 0, top: 0, bottom: 0 }
+        radius: 28
+        blur_behind: { radius: 16, tint: $tint, tint_opacity: $frost }
+        stroke: { colour: "#FFFFFF", width: 2, opacity: 0.28 }
+      - id: scores_row
+        type: row
+        box: { centre_x: 0, centre_y: 0 }
+        gap: 32
+        shadow: { dy: 2, blur: 4, opacity: 0.4 }
+        children:
+          - type: row
+            gap: 10
+            show_when: { has: imdb, option: { ratings: imdb } }
+            children:
+              - { type: logo, image: imdb, height: 46 }
+              - { type: text, text: "{imdb}", size: 42, font: Inter SemiBold }
+          - type: row
+            gap: 10
+            show_when: { has: rt_critic, option: { ratings: rt_critic } }
+            children:
+              - { type: logo, image: rt_fresh, height: 46, show_when: { rt_critic: { min: 60 } } }
+              - { type: logo, image: rt_rotten, height: 46, show_when: { rt_critic: { max: 59 } } }
+              - { type: text, text: "{rt_critic}%", size: 42, font: Inter SemiBold }
+          - type: row
+            gap: 10
+            show_when: { has: rt_audience, option: { ratings: rt_audience } }
+            children:
+              - { type: logo, image: rt_audience_upright, height: 46, show_when: { rt_audience: { min: 60 } } }
+              - { type: logo, image: rt_audience_spilled, height: 46, show_when: { rt_audience: { max: 59 } } }
+              - { type: text, text: "{rt_audience}%", size: 42, font: Inter SemiBold }
+          - type: row
+            gap: 10
+            show_when: { has: tmdb, option: { ratings: tmdb } }
+            children:
+              - { type: logo, image: tmdb, height: 46 }
+              - { type: text, text: "{tmdb}", size: 42, font: Inter SemiBold }
+
+  # Frosted pill row along the bottom for HDR and audio.
+  - id: quality
+    type: row
+    box: { centre_x: 0, bottom: 40 }
+    gap: 16
+    children:
+      - type: text
+        text: "{hdr}"
+        font: Inter SemiBold
+        size: 30
+        blur_behind: { radius: 14, tint: $tint, tint_opacity: $frost }
+        background:
+          stroke: { colour: "#FFFFFF", width: 2, opacity: 0.28 }
+          radius: 26
+          padding: [15, 26]
+        show_when: { has: hdr }
+      - type: text
+        text: "{audio}"
+        font: Inter SemiBold
+        size: 30
+        blur_behind: { radius: 14, tint: $tint, tint_opacity: $frost }
+        background:
+          stroke: { colour: "#FFFFFF", width: 2, opacity: 0.28 }
+          radius: 26
+          padding: [15, 26]
+        show_when: { has: audio_codec }
