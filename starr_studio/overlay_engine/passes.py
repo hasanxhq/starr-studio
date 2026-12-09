@@ -32,7 +32,7 @@ from .kometa_hold import section_key_for_library
 from .originals import OriginalsStore
 from .style import Style, StyleError
 from .styles_store import StyleStore, library_style
-from .switch import engine
+from .switch import engine, switching_message
 from .titles import library_titles
 
 log = logging.getLogger(__name__)
@@ -146,6 +146,8 @@ class Passes:
 
     def request(self, library: str, action: Action = "apply", rating_keys: list[str] | None = None, reason: str = "") -> Pass:
         """Queue a pass (or merge it into one that waits for this library and action). Raises ValueError when it can't run."""
+        if message := switching_message(self.db):
+            raise ValueError(message)  # a pass uploads posters; the switch is already doing that
         if action != "restore" and engine(self.db) != "studio":
             raise ValueError("Kometa draws overlays. Switch to Starr Studio in Settings → General first.")
         library_style_for(self.settings, self.db, library)  # a missing or broken style says so now

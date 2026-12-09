@@ -20,7 +20,7 @@ def test_list_get_save_duplicate_delete(tmp_path):
     user_dir = config / "studio" / "styles"
     with client:
         listed = client.get(f"{API}/styles").json()
-        assert [s["id"] for s in listed] == ["modern-streaming"]
+        assert [s["id"] for s in listed] == ["glassy", "minimal", "modern-streaming"]
         assert listed[0]["shipped"] and "accent" in listed[0]["options"]
         assert client.get(f"{API}/style-schema").json()["properties"]["studio_style"]["const"] == 1
 

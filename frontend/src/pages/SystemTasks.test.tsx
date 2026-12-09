@@ -35,7 +35,32 @@ function listing(overrides: Partial<Schedules> = {}): Schedules {
 
 const ready = { "GET /kometa": () => ({ flags: null, flags_error: null, problem: null }) };
 
+const builtinTasks = {
+  tasks: [
+    {
+      name: "overlay_check",
+      label: "Check overlays",
+      enabled: true,
+      days: [0, 1, 2, 3, 4, 5, 6],
+      time: "02:30",
+      timezone: "Asia/Kolkata",
+      options: {},
+      next_run: new Date(Date.now() + 2 * 3600_000).toISOString(),
+      running: false,
+      last: null,
+    },
+  ],
+};
+
 describe("System → Tasks", () => {
+  it("lists the overlay check built-in task", async () => {
+    mockApi({ ...ready, "GET /schedules": () => listing({ schedules: [] }), "GET /tasks": () => builtinTasks });
+    renderAt("/system/tasks");
+    const row = (await screen.findByText("Check overlays")).closest("li")!;
+    expect(row).toHaveTextContent("Every day at 02:30");
+    expect(row).toHaveTextContent("Redraws overlays on libraries Studio keeps drawn");
+  });
+
   it("lists schedules with their next and last run", async () => {
     mockApi({ ...ready, "GET /schedules": () => listing() });
     renderAt("/system/tasks");

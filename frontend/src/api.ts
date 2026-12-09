@@ -393,7 +393,7 @@ export type Job = {
 };
 
 // Studio's own tasks on System → Tasks.
-export type TaskName = "full_backup" | "full_check" | "ready_made_counts";
+export type TaskName = "full_backup" | "full_check" | "ready_made_counts" | "overlay_check";
 
 export type BuiltinTask = {
   name: TaskName;

@@ -103,6 +103,17 @@ def test_only_restore_runs_while_kometa_draws(tmp_path, fakes):
     passes.request("Movies", "restore")
 
 
+def test_nothing_is_queued_while_the_engine_is_switching(tmp_path, fakes):
+    """A pass uploads posters, and so does the switch's restore. Queueing one mid-switch puts Studio's overlay back."""
+    passes, db = make(tmp_path)
+    set_setting(db, "overlays.engine", {"engine": "studio", "switching_to": "kometa", "step": "restoring"})
+    with pytest.raises(ValueError, match="switch is in progress"):
+        passes.request("Movies", "apply", ["1"], reason="Radarr imported")
+    with pytest.raises(ValueError, match="switch is in progress"):
+        passes.request("Movies", "restore")
+    assert passes.waiting == [] and drawn(db) == []
+
+
 def test_unreadable_maintainerr_fails_the_pass_before_anything_is_drawn(tmp_path, fakes):
     maintainerr = SimpleNamespace(connected=lambda: True, refresh=lambda: asyncio.sleep(0), snapshot=SimpleNamespace(error="timed out", collections=[]))
     passes, db = make(tmp_path, maintainerr=maintainerr)
@@ -127,6 +138,19 @@ def test_pass_routes(tmp_path):
         assert refused.status_code == 409 and "Kometa draws overlays" in refused.json()["detail"]
         assert client.post("/api/v1/overlay-engine/libraries/Nope/pass", json={"action": "restore"}).status_code == 404
         assert client.get("/api/v1/overlay-engine/passes").json() == {"drawn": [], "current": None, "waiting": [], "last": {}}
+
+
+def test_apply_and_restore_wait_while_the_engine_is_switching(tmp_path):
+    client, _ = make_client(tmp_path)
+    with client:
+        set_setting(client.app.state.db, "overlays.engine", {"engine": "studio", "switching_to": "kometa"})
+        apply = client.post("/api/v1/overlay-engine/apply", json={"library": "Movies", "rating_keys": ["101"]})
+        restore = client.post("/api/v1/overlay-engine/restore", json={"library": "Movies", "rating_keys": ["101"]})
+        redraw = client.post("/api/v1/overlay-engine/libraries/Movies/pass", json={"action": "redraw"})
+    assert (apply.status_code, restore.status_code, redraw.status_code) == (409, 409, 409)
+    assert "switch is in progress" in apply.json()["detail"]
+    assert "switch is in progress" in restore.json()["detail"]
+    assert "switch is in progress" in redraw.json()["detail"]
 
 
 def test_no_engine_switch_while_a_pass_waits(tmp_path):
