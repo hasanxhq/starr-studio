@@ -150,7 +150,7 @@ async def _validate_rating_keys(server, library_key: str, rating_keys: list[str]
 
 async def _maintainerr_excluded(request: Request, library_key: str, server) -> set[str]:
     try:
-        return await _plex_read(maintainerr_excluded(request.app.state.maintainerr, server, library_key))
+        return await _plex_read(maintainerr_excluded(request.app.state.maintainerr, server, library_key, request.app.state.db))
     except ValueError as error:
         raise HTTPException(503, f"Can't apply overlays: {error}") from None
 

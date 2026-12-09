@@ -173,3 +173,64 @@ def test_whole_library_apply_keeps_a_library_drawn_and_restore_all_stops_it(tmp_
     assert drawn(db) == ["Movies", "TV Shows"]
     passes.request("Movies", "restore")
     assert drawn(db) == ["TV Shows"]
+
+
+def test_a_title_that_left_a_maintainerr_overlay_collection_waits_for_its_next_overlay_run(tmp_path):
+    """Maintainerr takes a countdown off only in an overlay run: until one finishes, drawing would keep the countdown."""
+    db = open_database(tmp_path / "studio.db")
+    members = {"c1": ["2", "3"]}
+    finished: list[float | None] = [None]
+
+    async def items(rating_key, start, size):
+        keys = members[rating_key] if start == 0 else []
+        return [SimpleNamespace(rating_key=key) for key in keys], len(members[rating_key])
+
+    async def overlays_finished_at():
+        return finished[0]
+
+    service = SimpleNamespace(
+        connected=lambda: True,
+        refresh=lambda: asyncio.sleep(0),
+        overlays_finished_at=overlays_finished_at,
+        snapshot=SimpleNamespace(error=None, collections=[SimpleNamespace(active=True, overlays=True, library_key="90", rating_key="c1")]),
+    )
+    server = SimpleNamespace(collection_items=items)
+
+    def excluded():
+        return asyncio.run(passes_module.maintainerr_excluded(service, server, "90", db))
+
+    assert excluded() == {"2", "3"}
+    members["c1"] = ["2"]  # "3" left; its countdown stays until Maintainerr runs
+    assert excluded() == {"2", "3"}
+    finished[0] = 0.0  # a run that finished before Studio last saw it there doesn't count
+    assert excluded() == {"2", "3"}
+    finished[0] = 9e9  # one that finished after does
+    assert excluded() == {"2"}
+    assert set(get_setting(db, passes_module.SEEN_IN_MAINTAINERR)) == {"2"}
+
+
+def test_titles_waiting_on_maintainerr_are_released_when_it_is_disconnected(tmp_path):
+    db = open_database(tmp_path / "studio.db")
+    set_setting(db, passes_module.SEEN_IN_MAINTAINERR, {"3": 1.0})
+    service = SimpleNamespace(connected=lambda: False, snapshot=SimpleNamespace(error=None, collections=[]))
+    assert asyncio.run(passes_module.maintainerr_excluded(service, SimpleNamespace(), "90", db)) == set()
+
+
+def test_maintainerr_overlay_status_counts_only_a_finished_run(tmp_path):
+    from starr_studio.maintainerr import Maintainerr
+
+    answers = iter([
+        {"status": "idle", "lastRun": "2026-12-09T10:00:00.000Z"},
+        {"status": "running", "lastRun": "2026-12-09T10:00:00.000Z"},
+        {"status": "error", "lastRun": "2026-12-09T10:00:00.000Z"},
+        {"status": "idle", "lastRun": None},
+    ])
+
+    async def call(method, path, *args, **kwargs):
+        assert (method, path) == ("GET", "/api/overlays/status")
+        return next(answers)
+
+    service = Maintainerr.__new__(Maintainerr)
+    service._call = call
+    got = [asyncio.run(service.overlays_finished_at()) for _ in range(4)]
+    assert got == [1796810400.0, None, None, None]
