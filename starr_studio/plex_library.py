@@ -1,0 +1,457 @@
+"""Reading libraries and collections from the Plex server Kometa uses, read-only.
+
+"Managed" follows Kometa's own rule (modules/operations.py): a collection carrying the
+label ``Kometa`` (or the older ``PMM``) was built by Kometa. Plex's collection list has no
+labels, so Studio asks for the collections carrying those labels instead, which is one
+request per label rather than one per collection.
+"""
+
+import asyncio
+import re
+from dataclasses import dataclass, field
+
+from urllib.parse import urlencode, urlsplit
+
+import httpx
+
+KOMETA_LABELS = ("Kometa", "PMM")
+STUDIO_LABEL = "Studio"
+COLLECTION_TYPE = "18"  # Plex's metadata type for collections
+# Plex's metadata type for each library type or item level; a music library is "artist", holding albums and tracks
+PLEX_TYPES = {"movie": "1", "show": "2", "artist": "8", "album": "9", "track": "10"}
+TIMEOUT = 20.0
+# Images the poster proxy may fetch: a collection's or item's own artwork, nothing else.
+PLEX_IMAGES = "images.plex.tv"
+IMAGE_PATH = re.compile(r"^/library/(?:collections|metadata)/\d+/(?:composite|thumb|art)/\d+$")
+
+
+class PlexUnavailable(Exception):
+    """The server couldn't be asked; the message is shown to the user."""
+
+
+class PlexNotFound(PlexUnavailable):
+    """Plex has nothing at that path (HTTP 404)."""
+
+
+@dataclass
+class PlexCollection:
+    rating_key: str
+    title: str
+    items: int
+    managed: bool
+    smart: bool
+    summary: str
+    thumb: str | None
+    added_at: int | None
+    updated_at: int | None
+
+
+@dataclass
+class PlexItem:
+    """A movie, show, artist, album or track in a collection."""
+
+    rating_key: str
+    title: str
+    type: str  # movie, show, …
+    year: int | None
+    thumb: str | None
+    ids: dict[str, str]  # tmdb, imdb, tvdb: what Kometa's builders match on
+    content_rating: str | None
+    audience_rating: float | None
+    episodes: int | None  # shows only
+    added_at: int | None
+    video_resolution: str | None = None  # from Plex's media info, where the listing has it
+    audio_codec: str | None = None
+    artist: str | None = None  # albums and tracks: the artist
+    album: str | None = None  # tracks only: the album
+
+
+@dataclass
+class PlexLibrary:
+    key: str
+    title: str
+    type: str  # movie, show, artist, photo
+    collections: list[PlexCollection] = field(default_factory=list)
+
+
+class PlexServer:
+    def __init__(self, client: httpx.AsyncClient, url: str, token: str):
+        self.client = client
+        self.url = url.rstrip("/")
+        self.token = token
+
+    async def _get(self, path: str, params: dict | None = None) -> dict:
+        try:
+            response = await self.client.get(
+                self.url + path,
+                params=params,
+                headers={"Accept": "application/json", "X-Plex-Token": self.token},
+                timeout=TIMEOUT,
+            )
+        except httpx.TimeoutException:
+            raise PlexUnavailable(f"Plex didn't answer within {TIMEOUT:g} s") from None
+        except httpx.HTTPError as error:
+            raise PlexUnavailable(f"Can't reach Plex: {error}") from None
+        if response.status_code == 401:
+            raise PlexUnavailable("Plex rejected the token in config.yml. Connect again in Settings → Plex.")
+        if response.status_code == 404:
+            raise PlexNotFound(f"Plex has nothing at {path}")
+        if response.status_code != 200:
+            raise PlexUnavailable(f"Plex answered HTTP {response.status_code} for {path}")
+        try:
+            return response.json()["MediaContainer"]
+        except (ValueError, KeyError):
+            raise PlexUnavailable("Plex sent something Studio can't read") from None
+
+    async def _mutate(self, method: str, url: str, *, not_found: str, action: str, target: str, **kwargs) -> None:
+        headers = {"Accept": "application/json", "X-Plex-Token": self.token}
+        try:
+            if method == "DELETE":
+                response = await self.client.delete(url, headers=headers, timeout=TIMEOUT, **kwargs)
+            else:
+                response = await self.client.put(url, headers=headers, timeout=TIMEOUT, **kwargs)
+        except httpx.TimeoutException:
+            raise PlexUnavailable(f"Plex didn't answer within {TIMEOUT:g} s") from None
+        except httpx.HTTPError as error:
+            raise PlexUnavailable(f"Can't reach Plex: {error}") from None
+        if response.status_code == 401:
+            raise PlexUnavailable("Plex rejected the token in config.yml. Connect again in Settings → Plex.")
+        if response.status_code == 404:
+            raise PlexNotFound(not_found)
+        if response.status_code not in (200, 204):
+            raise PlexUnavailable(f"Plex answered HTTP {response.status_code} {action} {target}")
+
+    async def libraries(self) -> list[PlexLibrary]:
+        container = await self._get("/library/sections")
+        return [PlexLibrary(str(d["key"]), str(d["title"]), str(d.get("type", ""))) for d in container.get("Directory", [])]
+
+    async def tag_values(self, library_key: str, tag: str, library_type: str = "", episode: bool = False) -> list[tuple[str, str]]:
+        """Tag values from /library/sections/{library_key}/{tag} as (title, key) tuples; ``episode`` reads episodes' tags, and a music
+        level (artist, album, track) reads that level's tags."""
+        music = PLEX_TYPES.get(library_type) if library_type in ("artist", "album", "track") else None
+        params = {"type": "4"} if episode else {"type": music} if music else None
+        try:
+            container = await self._get(f"/library/sections/{library_key}/{tag}", params)
+        except PlexNotFound:
+            return []
+        return [
+            (str(d.get("title", d.get("tag", d.get("key", "")))), str(d.get("key", "")))
+            for d in container.get("Directory", [])
+        ]
+
+    async def count_where(self, library_key: str, library_type: str, params: dict) -> int:
+        """How many movies, shows or artists match the given filter parameters."""
+        plex_type = PLEX_TYPES.get(library_type.lower())
+        query = {"X-Plex-Container-Start": "0", "X-Plex-Container-Size": "0"}
+        if plex_type:
+            query["type"] = plex_type
+        query.update(params)
+        container = await self._get(f"/library/sections/{library_key}/all", query)
+        return int(container.get("totalSize", container.get("size", 0)) or 0)
+
+    async def added_since(self, library_key: str, library_type: str, since: int) -> int:
+        """How many movies (or episodes in a show library, albums in a music one) Plex added to a library at or after ``since`` (Unix time)."""
+        params = {"type": {"show": "4", "artist": "9"}.get(library_type, "1"), "addedAt>>": str(since), "X-Plex-Container-Start": "0", "X-Plex-Container-Size": "0"}
+        container = await self._get(f"/library/sections/{library_key}/all", params)
+        return int(container.get("totalSize", container.get("size", 0)) or 0)
+
+    async def size(self, library_key: str, library_type: str) -> int | None:
+        """How many movies, shows or artists a library holds; None for photos and other kinds."""
+        plex_type = PLEX_TYPES.get(library_type) if library_type in ("movie", "show", "artist") else None
+        if plex_type is None:
+            return None
+        params = {"type": plex_type, "X-Plex-Container-Start": "0", "X-Plex-Container-Size": "0"}
+        container = await self._get(f"/library/sections/{library_key}/all", params)
+        return int(container.get("totalSize", container.get("size", 0)) or 0)
+
+    async def _keys_with_labels(self, library_key: str, titles: tuple[str, ...] | list[str]) -> set[str]:
+        """Rating keys of collections in a library that carry any of the given label titles."""
+        labels = await self._get(f"/library/sections/{library_key}/label")
+        label_ids = [str(d["key"]) for d in labels.get("Directory", []) if d.get("title") in titles]
+        if not label_ids:
+            return set()
+        found: set[str] = set()
+        for container in await asyncio.gather(
+            *(self._get(f"/library/sections/{library_key}/all", {"type": COLLECTION_TYPE, "label": label_id}) for label_id in label_ids)
+        ):
+            found |= {str(m["ratingKey"]) for m in container.get("Metadata", [])}
+        return found
+
+    async def collections(self, library_key: str) -> list[PlexCollection]:
+        listing, managed = await asyncio.gather(
+            self._get(f"/library/sections/{library_key}/collections"),
+            self._keys_with_labels(library_key, KOMETA_LABELS),
+        )
+        return [
+            PlexCollection(
+                rating_key=str(m["ratingKey"]),
+                title=str(m.get("title", "")),
+                items=int(m.get("childCount") or 0),
+                managed=str(m["ratingKey"]) in managed,
+                smart=str(m.get("smart", "0")) in ("1", "True", "true"),
+                summary=str(m.get("summary") or ""),
+                thumb=_image_path(m.get("thumb")),
+                added_at=m.get("addedAt"),
+                updated_at=m.get("updatedAt"),
+            )
+            for m in listing.get("Metadata", [])
+        ]
+
+    async def labelled_collections(self, library_key: str, label: str) -> list[PlexCollection]:
+        """Collections in a library that carry ``label`` (same label lookup as ``collections``)."""
+        listing, labelled = await asyncio.gather(
+            self._get(f"/library/sections/{library_key}/collections"),
+            self._keys_with_labels(library_key, (label,)),
+        )
+        return [
+            PlexCollection(
+                rating_key=str(m["ratingKey"]),
+                title=str(m.get("title", "")),
+                items=int(m.get("childCount") or 0),
+                managed=False,
+                smart=str(m.get("smart", "0")) in ("1", "True", "true"),
+                summary=str(m.get("summary") or ""),
+                thumb=_image_path(m.get("thumb")),
+                added_at=m.get("addedAt"),
+                updated_at=m.get("updatedAt"),
+            )
+            for m in listing.get("Metadata", [])
+            if str(m["ratingKey"]) in labelled
+        ]
+
+    async def collection_labels(self, rating_key: str) -> set[str]:
+        """The label tags on one collection, by rating key."""
+        found = (await self._get(f"/library/metadata/{rating_key}")).get("Metadata") or []
+        if not found or found[0].get("type") != "collection":
+            raise PlexNotFound(f"Plex has no collection {rating_key}")
+        return {str(label.get("tag")) for label in found[0].get("Label") or []}
+
+    async def delete_collection(self, rating_key: str) -> None:
+        """Delete a collection. Callers must re-check its labels on this rating key first."""
+        await self._mutate(
+            "DELETE",
+            f"{self.url}/library/metadata/{rating_key}",
+            not_found=f"Plex has no collection {rating_key}",
+            action="deleting",
+            target=rating_key,
+        )
+
+    async def add_label(self, rating_key: str, label: str, media: str, library_key: str | None = None) -> bool:
+        """Add a label to a movie or show, keeping its other labels. False if it already had it.
+
+        Plex's ``label[i].tag.tag`` edit sets the item's whole label list, so the labels it has are sent back with
+        the new one (as python-plexapi's ``addLabel`` does). Sending only the new one would drop the rest, such as
+        Kometa's ``Overlay`` label.
+        """
+        found = (await self._get(f"/library/metadata/{rating_key}", {"includeLabels": "1"})).get("Metadata") or []
+        if not found:
+            raise PlexNotFound(f"Plex has no item {rating_key}")
+        current = [str(tag["tag"]) for tag in found[0].get("Label") or [] if tag.get("tag")]
+        if label.casefold() in {tag.casefold() for tag in current}:
+            return False
+        section = library_key or str(found[0].get("librarySectionID", ""))
+        if not section:
+            raise PlexUnavailable(f"Could not determine library section for item {rating_key}")
+        params = {"type": "1" if media == "movie" else "2", "id": rating_key, "label.locked": "1"}
+        for i, tag in enumerate([*current, label]):
+            params[f"label[{i}].tag.tag"] = tag
+        await self._mutate(
+            "PUT",
+            f"{self.url}/library/sections/{section}/all",
+            not_found=f"Plex has no section {section}",
+            action="labelling",
+            target=rating_key,
+            params=params,
+        )
+        return True
+
+    async def remove_collection_label(self, rating_key: str, label: str, library_key: str) -> None:
+        """Take one label off a collection, keeping its others: Plex's ``label[].tag.tag-`` edit, as python-plexapi's
+        ``removeLabel`` sends it (``type=18`` is a collection)."""
+        params = {"type": "18", "id": rating_key, "label[].tag.tag-": label, "label.locked": "1"}
+        await self._mutate(
+            "PUT",
+            f"{self.url}/library/sections/{library_key}/all",
+            not_found=f"Plex has no section {library_key}",
+            action="unlabelling",
+            target=rating_key,
+            params=params,
+        )
+
+    async def collection(self, rating_key: str) -> tuple[str, PlexCollection]:
+        """One collection and the key of the library it's in. Managed by Kometa if it carries Kometa's label."""
+        found = (await self._get(f"/library/metadata/{rating_key}")).get("Metadata") or []
+        if not found or found[0].get("type") != "collection":
+            raise PlexNotFound(f"Plex has no collection {rating_key}")
+        m = found[0]
+        labels = {str(label.get("tag")) for label in m.get("Label") or []}
+        return str(m.get("librarySectionID", "")), PlexCollection(
+            rating_key=str(m["ratingKey"]),
+            title=str(m.get("title", "")),
+            items=int(m.get("childCount") or 0),
+            managed=bool(labels & set(KOMETA_LABELS)),
+            smart=str(m.get("smart", "0")) in ("1", "True", "true"),
+            summary=str(m.get("summary") or ""),
+            thumb=_image_path(m.get("thumb")),
+            added_at=m.get("addedAt"),
+            updated_at=m.get("updatedAt"),
+        )
+
+    async def collection_items(self, rating_key: str, start: int, size: int) -> tuple[list[PlexItem], int]:
+        """A page of a collection's movies or shows, in the collection's order, and how many it has in all."""
+        container = await self._get(
+            f"/library/collections/{rating_key}/children",
+            {"includeGuids": "1", "X-Plex-Container-Start": str(start), "X-Plex-Container-Size": str(size)},
+        )
+        items = [_item(m) for m in container.get("Metadata") or []]
+        return items, int(container.get("totalSize", container.get("size", len(items))) or 0)
+
+    async def library_items(self, library_key: str, library_type: str, start: int, size: int, title: str = "") -> tuple[list[PlexItem], int]:
+        """A page of a library's movies, shows or artists, newest first, and how many there are. ``title`` narrows them to matching titles."""
+        plex_type = PLEX_TYPES.get(library_type) if library_type in ("movie", "show", "artist") else None
+        if plex_type is None:
+            return [], 0
+        params = {"type": plex_type, "sort": "addedAt:desc", "X-Plex-Container-Start": str(start), "X-Plex-Container-Size": str(size)}
+        if title:
+            params["title"] = title
+        container = await self._get(f"/library/sections/{library_key}/all", params)
+        items = [_item(m) for m in container.get("Metadata") or []]
+        return items, int(container.get("totalSize", container.get("size", len(items))) or 0)
+
+    async def _all(self, library_key: str, library_type: str, page: int = 500) -> list[dict]:
+        """Every movie, show, artist or album's listing, with its guids, in the order Kometa's ``get_all`` reads them (the section's own order)."""
+        plex_type = PLEX_TYPES.get(library_type)
+        found: list[dict] = []
+        if plex_type is None:
+            return found
+        start = 0
+        while True:
+            container = await self._get(
+                f"/library/sections/{library_key}/all",
+                {"type": plex_type, "includeGuids": "1", "X-Plex-Container-Start": str(start), "X-Plex-Container-Size": str(page)},
+            )
+            batch = container.get("Metadata", [])
+            found += batch
+            total = int(container.get("totalSize", container.get("size", 0)) or 0)
+            start += len(batch)
+            if not batch or start >= total:
+                return found
+
+    async def all_keys(self, library_key: str, library_type: str) -> list[tuple[str, str]]:
+        """Every movie or show as (ratingKey, updatedAt), in Kometa's order."""
+        return [(str(m["ratingKey"]), str(m.get("updatedAt", ""))) for m in await self._all(library_key, library_type)]
+
+    async def all_items(self, library_key: str, library_type: str) -> list[PlexItem]:
+        """Every movie or show, with title, year, poster and guids, in Kometa's order."""
+        return [_item(m) for m in await self._all(library_key, library_type)]
+
+    async def all_ids(self, library_key: str, library_type: str) -> list[tuple[str, dict[str, str]]]:
+        """Every movie or show as (ratingKey, {tmdb, imdb, tvdb}) from its guids, in Kometa's order."""
+        return [(item.rating_key, item.ids) for item in map(_item, await self._all(library_key, library_type))]
+
+    async def credits(self, rating_key: str) -> dict[str, list[tuple[str, str]]]:
+        """A title's people as Kometa reads them after reloading it: role (actors), director, writer, producer, each [(id, name)] in Plex's order."""
+        container = await self._get(f"/library/metadata/{rating_key}")
+        item = (container.get("Metadata") or [{}])[0]
+        return {
+            kind: [(str(p.get("id", p.get("tag", ""))), str(p.get("tag", ""))) for p in item.get(field, []) if p.get("tag")]
+            for kind, field in (("actor", "Role"), ("director", "Director"), ("writer", "Writer"), ("producer", "Producer"))
+        }
+
+    async def query(self, library_key: str, params: list[tuple[str, str]], size: int = 30) -> tuple[list[PlexItem], int]:
+        """The first ``size`` titles for a filter query on /library/sections/<key>/all (as a smart collection would hold them), and how many in all."""
+        # Plex's filter grammar is order-sensitive (push=1&genre=1&or=1&genre=2&pop=1), and httpx regroups repeated
+        # keys when given a list, which turns that OR into an AND. So the query string is built here, in order.
+        query = urlencode([*params, ("X-Plex-Container-Start", "0"), ("X-Plex-Container-Size", str(size))])
+        container = await self._get(f"/library/sections/{library_key}/all?{query}")
+        items = [_item(m) for m in container.get("Metadata") or []]
+        return items, int(container.get("totalSize", container.get("size", len(items))) or 0)
+
+    async def image(self, path: str, width: int, height: int) -> tuple[bytes, str]:
+        """A poster, resized by Plex. ``path`` must be one Plex gave Studio (IMAGE_PATH)."""
+        if not IMAGE_PATH.match(path):
+            raise ValueError("Not a Plex artwork path")
+        try:
+            response = await self.client.get(
+                self.url + path,
+                params={"width": width, "height": height},
+                headers={"X-Plex-Token": self.token},
+                timeout=TIMEOUT,
+            )
+            # Plex sends a poster it doesn't keep (only a TMDb link) to its own image service.
+            location = response.headers.get("location", "") if response.is_redirect else ""
+            if location and urlsplit(location).hostname == PLEX_IMAGES and urlsplit(location).scheme == "https":
+                response = await self.client.get(location, timeout=TIMEOUT)  # no token: it's Plex's public service
+        except httpx.HTTPError as error:
+            raise PlexUnavailable(f"Can't reach Plex: {error}") from None
+        if response.status_code != 200:
+            raise PlexUnavailable(f"Plex answered HTTP {response.status_code}")
+        return response.content, response.headers.get("Content-Type", "image/jpeg")
+
+
+def _image_path(thumb: object) -> str | None:
+    """Plex's thumb with its own query (?width=…) removed; Studio's proxy adds the size."""
+    if not isinstance(thumb, str):
+        return None
+    path = thumb.split("?", 1)[0]
+    return path if IMAGE_PATH.match(path) else None
+
+
+def _item(m: dict) -> PlexItem:
+    ids = {}
+    for guid in m.get("Guid") or []:
+        source, _, value = str(guid.get("id", "")).partition("://")
+        if source in ("tmdb", "imdb", "tvdb") and value:
+            ids[source] = value
+    year = m.get("year")
+    rating = m.get("audienceRating")
+    media = next(iter(m.get("Media") or []), {})
+    return PlexItem(
+        rating_key=str(m["ratingKey"]),
+        title=str(m.get("title", "")),
+        type=str(m.get("type", "")),
+        year=int(year) if isinstance(year, int | str) and str(year).isdigit() else None,
+        thumb=_image_path(m.get("thumb")),
+        ids=ids,
+        content_rating=str(m["contentRating"]) if m.get("contentRating") else None,
+        audience_rating=float(rating) if isinstance(rating, int | float) else None,
+        episodes=int(m["leafCount"]) if m.get("type") == "show" and m.get("leafCount") is not None else None,
+        added_at=m.get("addedAt"),
+        video_resolution=str(media["videoResolution"]) if media.get("videoResolution") else None,
+        audio_codec=str(media["audioCodec"]) if media.get("audioCodec") else None,
+        artist=_artist(m),
+        album=str(m["parentTitle"]) if m.get("type") == "track" and m.get("parentTitle") else None,
+    )
+
+
+def _artist(m: dict) -> str | None:
+    """An album's or track's artist: the album's parent, the track's grandparent (or its own artist credit)."""
+    name = {"album": m.get("parentTitle"), "track": m.get("originalTitle") or m.get("grandparentTitle")}.get(str(m.get("type")))
+    return str(name) if name else None
+
+
+async def delete_studio_collection(
+    server: PlexServer,
+    section: str,
+    title: str,
+    labelled: list[PlexCollection] | None = None,
+) -> str | None:
+    """Delete Studio's own collection called ``title``.
+
+    Returns None when the collection is gone or was never there; a reason when a same-name
+    collection exists without Studio's label. ``labelled`` may be a prefetch of
+    ``labelled_collections(section, STUDIO_LABEL)``.
+    """
+    if labelled is None:
+        labelled = await server.labelled_collections(section, STUDIO_LABEL)
+    title_key = title.casefold()
+    match = next((c for c in labelled if c.title.casefold() == title_key), None)
+    if match is None:
+        everyone = await server.collections(section)
+        if any(c.title.casefold() == title_key for c in everyone):
+            return "the collection in Plex has no Studio label, so Studio didn't make it"
+        return None
+    if STUDIO_LABEL not in await server.collection_labels(match.rating_key):
+        return "the collection in Plex has no Studio label, so Studio didn't make it"
+    await server.delete_collection(match.rating_key)
+    return None

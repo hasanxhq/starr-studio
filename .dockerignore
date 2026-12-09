@@ -1,0 +1,14 @@
+.git
+.env
+.github
+kometa
+config
+data
+.venv
+**/node_modules
+**/__pycache__
+.pytest_cache
+starr_studio/static
+frontend/dist
+*.md
+!README.md

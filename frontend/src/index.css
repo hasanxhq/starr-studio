@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+/* Design tokens from the handoff (§11). Use them as Tailwind colours: bg-surface, text-muted, border-border, ... */
+@theme {
+  --color-bg: #0f1114;
+  --color-surface: #16191d;
+  --color-surface-2: #1a1d21;
+  --color-sidebar: #14171b;
+  --color-border: #23272d;
+  --color-border-strong: #2c3138;
+  --color-text: #ecedee;
+  --color-muted: #9aa1a9;
+  --color-accent: #f2b544;
+  --color-on-accent: #1a1406;
+  --color-ok: #8fd6a0;
+  --color-warn: #f2c77a;
+  --color-err: #f29b8a;
+  --color-info: #9dc2f7;
+
+  /* The Defaults gallery's cards, one colour per category. */
+  --color-banner-chart: #3b2a1e;
+  --color-banner-award: #4a3c14;
+  --color-banner-streaming: #2a2f5c;
+  --color-banner-genre: #1e3a33;
+  --color-banner-studio: #3a1e30;
+  --color-banner-people: #33264a;
+  --color-banner-time: #1e2e45;
+  --color-banner-media: #1a3a42;
+  --color-banner-plain: #262a30;
+
+  --font-display: "Space Grotesk Variable", system-ui, sans-serif;
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  --radius-control: 8px;
+  --radius-card: 12px;
+}
+
+:root[data-fonts="system-text"] {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+}
+
+:root[data-fonts="system"] {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  --font-display: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+}
+
+@keyframes run-card-bar-slide {
+  0% {
+    margin-left: -35%;
+  }
+  100% {
+    margin-left: 100%;
+  }
+}
+
+.run-card-bar-indeterminate {
+  animation: run-card-bar-slide 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-card-bar-indeterminate {
+    animation: none;
+    opacity: 0.75;
+  }
+}
