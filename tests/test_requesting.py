@@ -1393,3 +1393,28 @@ async def test_refresh_marks_removed_sonarr_series_failed(env):
     row = db.execute("SELECT * FROM requests WHERE item = 'tvdb:81189'").fetchone()
     assert row["status"] == "failed"
     assert row["error"] == "Removed from Sonarr"
+
+
+def test_tmdb_cache_file_is_written_only_when_something_new_was_fetched(tmp_path):
+    from starr_studio import tmdb_details
+
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"tvdb_id": 81189})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            tmdb = tmdb_details.TMDbDetails(http, "key", tmp_path)
+            await tmdb._get("tv:1:external_ids", "/tv/1/external_ids")
+            tmdb.save()
+            written = (tmp_path / tmdb_details.CACHE).stat().st_mtime_ns
+            (tmp_path / tmdb_details.CACHE).unlink()
+            await tmdb._get("tv:1:external_ids", "/tv/1/external_ids")  # a cache hit
+            tmdb.save()
+            return written
+
+    assert asyncio.run(go())
+    assert calls == ["/3/tv/1/external_ids"]
+    assert not (tmp_path / tmdb_details.CACHE).exists()  # nothing new, so not written again
