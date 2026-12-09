@@ -3,7 +3,8 @@
 # Kometa stays untouched at / with its own venv at /.venv; Studio gets /studio and its own venv.
 ARG KOMETA_TAG=v2.5.4
 
-FROM node:22-slim AS frontend
+# Static files only, so build them natively even when the image is for another platform.
+FROM --platform=$BUILDPLATFORM node:22-slim AS frontend
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
@@ -16,7 +17,7 @@ RUN npm run build
 
 # Kometa's image leaves out its JSON schemas (its .dockerignore), so take them from the same release's source
 # for --schema-path. Kometa itself is unchanged.
-FROM node:22-slim AS schemas
+FROM --platform=$BUILDPLATFORM node:22-slim AS schemas
 ARG KOMETA_TAG
 ADD https://github.com/Kometa-Team/Kometa/archive/refs/tags/${KOMETA_TAG}.tar.gz /tmp/kometa.tar.gz
 RUN mkdir /json-schema \
