@@ -6,7 +6,9 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
 import { api, type Job, type JobStatus } from "../api";
+import type { PassInfo } from "../overlayEngineApi";
 import { formatRelative, formatTime } from "../runs";
+import { useOverlayPasses } from "../useOverlayPasses";
 import { Button, Spinner } from "./ui";
 
 const CLEARED_KEY = "studio.jobs.clearedAt"; // finished jobs before this are hidden, in this browser
@@ -83,6 +85,43 @@ function StatusIcon({ job }: { job: Job }) {
   );
 }
 
+function OverlayPassCard({ pass, waiting }: { pass: PassInfo; waiting: boolean }) {
+  return (
+    <li className="flex gap-3 rounded-control border border-border border-l-4 border-l-info bg-surface p-3" aria-label={`Overlays: ${pass.library}`}>
+      <span className="flex size-11 shrink-0 items-center justify-center">
+        {waiting ? (
+          <span className="text-xs font-semibold text-warn" aria-hidden>
+            Wait
+          </span>
+        ) : (
+          <Spinner />
+        )}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <p className="text-sm font-semibold">{pass.library}</p>
+        <p className="text-xs text-muted">
+          {waiting ? `Waiting: ${pass.reason}` : `${pass.reason}: ${pass.done} of ${pass.total}`}
+        </p>
+      </div>
+    </li>
+  );
+}
+
+function OverlayPasses({ current, waiting }: { current: PassInfo | null; waiting: PassInfo[] }) {
+  if (!current && waiting.length === 0) return null;
+  const head = current ?? waiting[0];
+  const nWait = current ? waiting.length : Math.max(0, waiting.length - 1);
+  return (
+    <section className="mb-5" aria-label="Overlay passes">
+      <h3 className="mb-2 text-sm font-semibold">Overlay passes</h3>
+      <ul className="flex flex-col gap-2">
+        <OverlayPassCard pass={head} waiting={!current} />
+      </ul>
+      {nWait > 0 && <p className="mt-2 text-xs text-muted">{nWait} waiting</p>}
+    </section>
+  );
+}
+
 function JobCard({ job, colour, onNavigate }: { job: Job; colour: string; onNavigate: () => void }) {
   const queryClient = useQueryClient();
   const cancel = useMutation({
@@ -131,6 +170,7 @@ function JobCard({ job, colour, onNavigate }: { job: Job; colour: string; onNavi
 
 export function JobsDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const jobs = useJobs(open);
+  const overlayPasses = useOverlayPasses(open);
   const [collapsed, setCollapsed] = useState<Partial<Record<JobStatus, boolean>>>({});
   const [cleared, setCleared] = useState(readCleared);
 
@@ -153,6 +193,10 @@ export function JobsDrawer({ open, onClose }: { open: boolean; onClose: () => vo
     }
   };
   const visible = (jobs.data?.jobs ?? []).filter((job) => !job.finished_at || !cleared || job.finished_at > cleared);
+  const passStatus = overlayPasses.data;
+  const passCurrent = passStatus?.current ?? null;
+  const passWaiting = passStatus?.waiting ?? [];
+  const passesActive = passCurrent !== null || passWaiting.length > 0;
 
   return (
     <>
@@ -171,10 +215,12 @@ export function JobsDrawer({ open, onClose }: { open: boolean; onClose: () => vo
             <p role="alert" className="text-sm text-err">
               {jobs.error.message}
             </p>
-          ) : visible.length === 0 ? (
+          ) : visible.length === 0 && !passesActive ? (
             <p className="text-sm text-muted">Nothing running, waiting or recently finished.</p>
           ) : (
-            sections.map(({ status, label, colour }) => {
+            <>
+              {passesActive && <OverlayPasses current={passCurrent} waiting={passWaiting} />}
+              {sections.map(({ status, label, colour }) => {
               const group = visible.filter((job) => job.status === status);
               if (group.length === 0) return null;
               const finished = status === "failed" || status === "completed";
@@ -206,7 +252,8 @@ export function JobsDrawer({ open, onClose }: { open: boolean; onClose: () => vo
                   )}
                 </section>
               );
-            })
+              })}
+            </>
           )}
         </div>
       </aside>

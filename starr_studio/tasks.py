@@ -33,6 +33,7 @@ DEFAULTS = {
     "full_backup": ("Full backup", 1 << 6, "04:30", True, {"keep": 4}),  # Sundays
     "full_check": ("Full check", 127, "04:00", False, {}),
     "ready_made_counts": ("Count ready-made collections", 127, "03:30", True, {}),
+    "overlay_check": ("Check overlays", 127, "02:30", True, {}),
 }
 
 
@@ -54,6 +55,7 @@ class Tasks:
         self.runner = runner
         self.writer = writer
         self.http = http
+        self.passes = None  # overlay nightly check (app.py sets this after Passes is created)
         self._running: dict[str, asyncio.Task] = {}
         self.notes: dict[str, str] = {}  # what a running task is doing right now, for the jobs drawer
 
@@ -97,6 +99,7 @@ class Tasks:
             "full_backup": self._full_backup,
             "full_check": self._full_check,
             "ready_made_counts": self._ready_made_counts,
+            "overlay_check": self._overlay_check,
         }[name]
         self._running[name] = asyncio.create_task(self._execute(name, work), name=f"task-{name}")
         return True
@@ -218,6 +221,19 @@ class Tasks:
                     col.save_counts(self.db, library.name, cat.name, data, cat.count_error)
                     counted += 1
         return f"Counted {counted} categor{'y' if counted == 1 else 'ies'}"
+
+    async def _overlay_check(self, options: dict) -> str:
+        if self.passes is None:
+            raise RuntimeError("Overlay passes aren't set up")
+        from .overlay_engine import triggers
+        from .overlay_engine.passes import drawn
+        from .overlay_engine.switch import engine
+
+        if engine(self.db) != "studio":
+            return "Skipped: Kometa draws overlays"
+        await triggers.nightly_check(self.passes)
+        libraries = drawn(self.db)
+        return f"Queued overlay check for {len(libraries)} librar{'y' if len(libraries) == 1 else 'ies'}"
 
 
 def task_json(row: sqlite3.Row, running: bool, now: datetime) -> dict:
