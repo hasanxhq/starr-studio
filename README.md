@@ -74,7 +74,9 @@ Other setups:
 
 ### Before you open it up
 
-Until you set up a sign-in, Studio answers anyone on your local network without asking who they are. Internet addresses are refused. Set a username and password in first-run setup or Settings → General, and always before you put Studio behind a reverse proxy.
+Until you set up a sign-in, Studio lets loopback and private addresses in without a password. On a typical Linux host (including Docker on Linux for LAN clients), that usually means this machine and your LAN, not the open internet.
+
+Some setups hide every visitor's address from the container (Docker Desktop on Mac or Windows, some rootless Docker/Podman network modes, and Docker's userland proxy when IPv6 reaches an IPv4-only container). There, every visitor can count as local. Set a username and password in first-run setup or Settings → General **before** the port is reachable from other machines, or set `STUDIO_ALLOW_LOCAL=false`. Always set sign-in before you put Studio behind a reverse proxy.
 
 **On a shared server** (for example a seedbox such as Ultra.cc), loopback and the private network include other customers, so "local" isn't safe. Set a username and password, then set `STUDIO_ALLOW_LOCAL=false` so those addresses no longer skip sign-in.
 

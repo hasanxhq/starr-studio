@@ -24,6 +24,8 @@ To let Studio determine the real visitor's IP address:
 2. Under **Trusted proxies**, enter the IP address or CIDR range of your reverse proxy (for example, `127.0.0.1` for a local proxy, or `172.18.0.0/16` for a Docker network).
 3. Save changes.
 
+On Docker Desktop (Mac or Windows), published ports often reach the container from an internal gateway address, not the real visitor. Set up sign-in before exposing Studio, and use **Settings → General** to check the address each device sees.
+
 When a request arrives from an address listed in trusted proxies, Studio evaluates the `X-Forwarded-For` chain. It reads the addresses from right to left and selects the right-most address that is not in the trusted proxies list. That address is recorded as the real visitor.
 
 ## Buffering and live logs (SSE)

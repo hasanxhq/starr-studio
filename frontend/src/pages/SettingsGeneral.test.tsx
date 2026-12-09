@@ -92,6 +92,18 @@ describe("Settings → General", () => {
     expect(screen.queryByLabelText("Password")).toBeNull();
   });
 
+  it("shows how Studio sees this browser on the sign-in card", async () => {
+    mockApi({
+      "GET /settings/general": () => ({
+        ...general,
+        you: { address: "172.17.0.1", peer: "172.17.0.1", proxied: false, trusted_proxy: false, local: true },
+      }),
+    });
+    renderAt("/settings/general");
+    expect(await screen.findByLabelText("Sign-in address")).toHaveTextContent("Studio sees you as 172.17.0.1 (local).");
+    expect(screen.getByText(/If another device shows the same address/)).toBeInTheDocument();
+  });
+
   it("notes when STUDIO_ALLOW_LOCAL turns off the local sign-in option", async () => {
     mockApi({
       "GET /settings/general": () => ({
