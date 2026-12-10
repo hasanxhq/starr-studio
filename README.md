@@ -13,6 +13,19 @@ Group titles into collections, give them posters and overlays, and let Radarr, S
 
 **Status: beta.** It has only been tested on one setup so far, so expect rough edges. It edits your Kometa config, and Kometa changes your Plex library. Studio backs up every file it changes, and you can restore from System → Backup.
 
+![Home: your collections as posters, what's coming in from Radarr, Sonarr or Seerr](docs/screenshots/home.webp)
+
+<details>
+<summary>More screenshots</summary>
+
+| | |
+|---|---|
+| ![Collections: every collection in the library, Studio's and Plex's](docs/screenshots/collections.webp) | ![Ready-made genre collections with counts from your library](docs/screenshots/ready-made-genre.webp) |
+| ![The collection builder: numbered steps beside what the collection holds](docs/screenshots/builder.webp) | ![The overlay editor: layers beside a live preview on a real poster](docs/screenshots/overlay-editor.webp) |
+| ![Overlays: pick a style for a library and set its options](docs/screenshots/overlays.webp) | ![Requests: what Studio asked Radarr, Sonarr or Seerr for](docs/screenshots/requests.webp) |
+
+</details>
+
 ## What it does
 
 **Organise what you have**
