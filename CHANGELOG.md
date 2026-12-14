@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A title that leaves a Maintainerr collection** stays untouched until Maintainerr's next overlay run after Studio sees it gone. A run that finished while the title was still in the collection, or a pass on another library, used to count as that run, so Studio drew over Maintainerr's countdown and kept it as the original.
+
 ## [0.1.0-beta.1] - 2026-12-10
 
 ### Changed

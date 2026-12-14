@@ -148,9 +148,11 @@ async def _validate_rating_keys(server, library_key: str, rating_keys: list[str]
             raise HTTPException(422, f"Title {rating_key} isn't in this library")
 
 
-async def _maintainerr_excluded(request: Request, library_key: str, server) -> set[str]:
+async def _maintainerr_excluded(request: Request, library_key: str, server, own_keys: set[str] | None = None) -> set[str]:
     try:
-        return await _plex_read(maintainerr_excluded(request.app.state.maintainerr, server, library_key, request.app.state.db))
+        return await _plex_read(
+            maintainerr_excluded(request.app.state.maintainerr, server, library_key, request.app.state.db, own_keys)
+        )
     except ValueError as error:
         raise HTTPException(503, f"Can't apply overlays: {error}") from None
 
@@ -253,7 +255,7 @@ async def apply(body: ApplyRequest, request: Request, settings: AppSettings) -> 
     ctx = await _context(request, settings, body.library)
     style, style_name, values = _load_style(settings, request, body.style, body.yaml, body.values, body.library)
     await _validate_rating_keys(ctx.server, ctx.library_key, body.rating_keys)
-    excluded = await _maintainerr_excluded(request, ctx.library_key, ctx.server)
+    excluded = await _maintainerr_excluded(request, ctx.library_key, ctx.server, set(body.rating_keys))
     outcomes = await apply_titles(
         ctx,
         body.rating_keys,
