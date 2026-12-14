@@ -1,6 +1,7 @@
 """Whole-library overlay passes (overlay_engine/passes.py): queueing, merging, the Maintainerr guard, progress and results."""
 
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -204,9 +205,90 @@ def test_a_title_that_left_a_maintainerr_overlay_collection_waits_for_its_next_o
     assert excluded() == {"2", "3"}
     finished[0] = 0.0  # a run that finished before Studio last saw it there doesn't count
     assert excluded() == {"2", "3"}
-    finished[0] = 9e9  # one that finished after does
+    finished[0] = 9e9  # one that finished after Studio noticed it had left does
     assert excluded() == {"2"}
-    assert set(get_setting(db, passes_module.SEEN_IN_MAINTAINERR)) == {"2"}
+    stored = get_setting(db, passes_module.SEEN_IN_MAINTAINERR)
+    assert set(stored) == {"90"}
+    assert set(stored["90"]) == {"2"}
+    assert "left" not in stored["90"]["2"]
+
+
+def test_a_maintainerr_run_while_the_title_is_still_in_does_not_end_the_wait(tmp_path):
+    """The run has to finish after the title left. One that finished while it was still a member left the countdown on."""
+    db = open_database(tmp_path / "studio.db")
+    members = {"c1": ["3"]}
+    finished: list[float | None] = [None]
+
+    async def items(rating_key, start, size):
+        keys = members[rating_key] if start == 0 else []
+        return [SimpleNamespace(rating_key=key) for key in keys], len(members[rating_key])
+
+    async def overlays_finished_at():
+        return finished[0]
+
+    service = SimpleNamespace(
+        connected=lambda: True,
+        refresh=lambda: asyncio.sleep(0),
+        overlays_finished_at=overlays_finished_at,
+        snapshot=SimpleNamespace(error=None, collections=[SimpleNamespace(active=True, overlays=True, library_key="90", rating_key="c1")]),
+    )
+    server = SimpleNamespace(collection_items=items)
+
+    def excluded():
+        return asyncio.run(passes_module.maintainerr_excluded(service, server, "90", db, {"3"}))
+
+    assert excluded() == {"3"}
+    finished[0] = time.time() + 3600  # finished after the last sighting, but the title hasn't left yet
+    assert excluded() == {"3"}
+    members["c1"] = []
+    assert excluded() == {"3"}  # just noticed: that earlier run did not take the countdown off
+    finished[0] = 0.0
+    assert excluded() == {"3"}
+    finished[0] = time.time() + 3600  # a run after Studio noticed
+    assert excluded() == set()
+
+
+def test_a_pass_on_another_library_does_not_forget_a_maintainerr_title(tmp_path):
+    """Sightings are per library. A TV pass must not drop a movie that is still in Maintainerr, or the next Movies pass draws over the countdown."""
+    db = open_database(tmp_path / "studio.db")
+    set_setting(db, passes_module.SEEN_IN_MAINTAINERR, {"3": 1.0})  # saved before sightings were kept per library
+    members = {"c1": ["3"], "c2": ["8"]}
+    finished: list[float | None] = [time.time() + 3600]
+
+    async def items(rating_key, start, size):
+        keys = members[rating_key] if start == 0 else []
+        return [SimpleNamespace(rating_key=key) for key in keys], len(members[rating_key])
+
+    async def overlays_finished_at():
+        return finished[0]
+
+    service = SimpleNamespace(
+        connected=lambda: True,
+        refresh=lambda: asyncio.sleep(0),
+        overlays_finished_at=overlays_finished_at,
+        snapshot=SimpleNamespace(
+            error=None,
+            collections=[
+                SimpleNamespace(active=True, overlays=True, library_key="90", rating_key="c1"),
+                SimpleNamespace(active=True, overlays=True, library_key="91", rating_key="c2"),
+            ],
+        ),
+    )
+    server = SimpleNamespace(collection_items=items)
+
+    def excluded(library_key, own):
+        return asyncio.run(passes_module.maintainerr_excluded(service, server, library_key, db, own))
+
+    assert excluded("91", {"8"}) == {"8"}  # TV's pass claims only its own titles
+    assert "3" in get_setting(db, passes_module.SEEN_IN_MAINTAINERR).get("", {})
+    assert excluded("90", {"3"}) == {"3"}
+    stored = get_setting(db, passes_module.SEEN_IN_MAINTAINERR)
+    assert "3" in stored["90"]
+    assert "" not in stored
+    members["c1"] = []
+    assert excluded("91", {"8"}) == {"8"}
+    assert "3" in excluded("90", {"3"})  # the movie left, and the TV pass didn't forget it
+    assert "3" in get_setting(db, passes_module.SEEN_IN_MAINTAINERR)["90"]
 
 
 def test_titles_waiting_on_maintainerr_are_released_when_it_is_disconnected(tmp_path):

@@ -8,10 +8,11 @@ One pass runs at a time; the rest wait in order. A pass is one library and one a
 
 ``rating_keys`` narrows a pass to some titles (an import); without it the pass takes the whole library
 (``titles.library_titles``). A request for a library that already waits is merged into it, so a burst of imports or saves
-makes one pass. Titles in Maintainerr's collections are skipped (its overlays win); a title that leaves one is drawn at the
-first pass after Maintainerr's next overlay run, which is when Maintainerr takes its countdown off. ``apply`` and
-``redraw`` need Starr Studio to be the engine. Progress and the last pass of each library are in ``status()``; the last
-ones are kept in a setting so they survive a restart.
+makes one pass. Titles in Maintainerr's collections are skipped (its overlays win). A title that leaves one is drawn once a
+Maintainerr overlay run has finished after a pass noticed it was gone: a run that finished while it was still in the
+collection has not taken the countdown off, and each library keeps its own list so a pass on another library can't forget
+it. ``apply`` and ``redraw`` need Starr Studio to be the engine. Progress and the last pass of each library are in
+``status()``; the last ones are kept in a setting so they survive a restart.
 """
 
 import asyncio
@@ -40,7 +41,7 @@ log = logging.getLogger(__name__)
 
 Action = Literal["apply", "redraw", "restore"]
 LAST = "overlays.passes.last"
-SEEN_IN_MAINTAINERR = "overlays.seen_in_maintainerr"  # {rating key: when a pass last saw it in a Maintainerr overlay collection}
+SEEN_IN_MAINTAINERR = "overlays.seen_in_maintainerr"  # {library key: {rating key: {"seen": unix, "left": unix?}}}
 DRAWN = "overlays.drawn_libraries"  # libraries Studio keeps drawn: triggers and the nightly check act on these only
 CHUNK = 50  # titles per apply/restore call: progress moves and a stop is quick
 DEFAULT_STYLE = "modern-streaming"
@@ -81,12 +82,16 @@ def library_style_for(settings: Settings, db: sqlite3.Connection, library: str) 
     return style, chosen["style"], chosen["values"]
 
 
-async def maintainerr_excluded(service, server: PlexServer, library_key: str, db: sqlite3.Connection) -> set[str]:
+async def maintainerr_excluded(
+    service, server: PlexServer, library_key: str, db: sqlite3.Connection, own_keys: set[str] | None = None
+) -> set[str]:
     """Rating keys Studio leaves to Maintainerr in this section: those in its active collections (the last ones known,
-    even when it isn't connected now), and those that left one of its overlay collections since its last overlay run,
-    because Maintainerr takes a countdown off only in a run. Drawing on one before that would keep the countdown as the
-    original. Raises ValueError when Maintainerr is connected but its collections can't be read: drawing then could
-    cover its overlays."""
+    even when it isn't connected now), and those that left one of its overlay collections until an overlay run finishes
+    after a pass noticed they were gone. Maintainerr takes a countdown off only in a run, and only for titles that have
+    already left, so a run that finished while the title was still in the collection doesn't count. ``own_keys`` are
+    this library's titles (a pass that's about to draw them), so a sighting saved before they were tracked per library
+    is claimed here and not by another library's pass. Raises ValueError when Maintainerr is connected but its
+    collections can't be read: drawing then could cover its overlays."""
     if service is None:
         return set()
     if service.connected():
@@ -109,30 +114,103 @@ async def maintainerr_excluded(service, server: PlexServer, library_key: str, db
         excluded |= keys
         if getattr(collection, "overlays", False):
             overlaid |= keys
-    return excluded | await _left_maintainerr(service, db, excluded, overlaid)
+    return excluded | await _left_maintainerr(service, db, library_key, excluded, overlaid, own_keys)
 
 
-async def _left_maintainerr(service, db: sqlite3.Connection, excluded: set[str], overlaid: set[str]) -> set[str]:
-    """Titles that left a Maintainerr overlay collection and may still wear its countdown: until a Maintainerr overlay
-    run finishes after Studio last saw them there."""
+def _sighting(value: Any) -> dict[str, float] | None:
+    """One remembered sighting: ``{"seen": unix}`` and, once a pass found the title gone, ``{"left": unix}``."""
+    if isinstance(value, bool):  # bool is an int; it isn't a timestamp
+        return None
+    if isinstance(value, (int, float)):
+        return {"seen": float(value)}
+    if isinstance(value, dict) and isinstance(value.get("seen"), (int, float)) and not isinstance(value.get("seen"), bool):
+        record = {"seen": float(value["seen"])}
+        left = value.get("left")
+        if isinstance(left, (int, float)) and not isinstance(left, bool):
+            record["left"] = float(left)
+        return record
+    return None
+
+
+def _seen_by_library(stored: Any) -> dict[str, dict[str, dict[str, float]]]:
+    """The setting as ``{library key: {rating key: sighting}}``.
+
+    The first version stored one map of rating key to time for every library. Those sightings sit under ``""`` until
+    the library they belong to claims them, so a pass on another library can't decide they have left.
+    """
+    if not isinstance(stored, dict) or not stored:
+        return {}
+    if all(isinstance(value, dict) for value in stored.values()):
+        libraries: dict[str, dict[str, dict[str, float]]] = {}
+        for library, entries in stored.items():
+            if not isinstance(entries, dict):
+                continue
+            bucket = {str(key): record for key, value in entries.items() if (record := _sighting(value)) is not None}
+            if bucket:
+                libraries[str(library)] = bucket
+        return libraries
+    legacy = {str(key): record for key, value in stored.items() if (record := _sighting(value)) is not None}
+    return {"": legacy} if legacy else {}
+
+
+async def _left_maintainerr(
+    service,
+    db: sqlite3.Connection,
+    library_key: str,
+    excluded: set[str],
+    overlaid: set[str],
+    own_keys: set[str] | None,
+) -> set[str]:
+    """Titles that left a Maintainerr overlay collection in this library and may still wear its countdown.
+
+    The wait starts when a pass first finds the title gone, and ends when an overlay run finishes after that. A run
+    that finished while the title was still in the collection did not take the countdown off, and another library's
+    pass doesn't have this library's titles, so it can't end the wait either.
+    """
     now = time.time()
-    seen: dict[str, float] = get_setting(db, SEEN_IN_MAINTAINERR) or {}
-    seen |= dict.fromkeys(overlaid, now)
-    left = {key for key in seen if key not in excluded}
-    if left and service.connected():
+    stores = _seen_by_library(get_setting(db, SEEN_IN_MAINTAINERR) or {})
+    seen = stores.get(library_key, {})
+    legacy = stores.get("", {})
+    claimable = set(overlaid) | set(excluded) | set(own_keys or ())
+    for key in list(legacy):
+        if key in claimable:
+            seen.setdefault(key, legacy.pop(key))
+    for key in overlaid:
+        seen[key] = {"seen": now}  # back in the collection: the wait starts again the next time it leaves
+
+    pending = [key for key in seen if key not in excluded]
+    finished: float | None = None
+    if pending and service.connected() and any("left" in seen[key] for key in pending):
         try:
             # shortcut: compares Maintainerr's clock with Studio's; fine on one host, skewed clocks wait a little longer or less
             finished = await service.overlays_finished_at()
         except Exception as error:  # can't tell: keep waiting
             log.info("Maintainerr's overlay status can't be read (%s); titles that left its collections stay waiting", error)
             finished = None
-        released = {key for key in left if finished is not None and finished > seen[key]}
-        for key in released:
+    left: set[str] = set()
+    for key in pending:
+        record = seen[key]
+        if "left" not in record:
+            record["left"] = now  # first time this library's pass found it gone: a run already finished may predate that
+            if service.connected():
+                left.add(key)
+            continue
+        if not service.connected():
+            continue  # nothing is connected to take the countdown off
+        if finished is not None and finished > record["left"]:
             del seen[key]
-        left -= released
-    elif left:
-        left = set()  # Maintainerr isn't connected any more: there's nothing to wait for
-    set_setting(db, SEEN_IN_MAINTAINERR, seen)
+            continue
+        left.add(key)
+
+    if seen:
+        stores[library_key] = seen
+    else:
+        stores.pop(library_key, None)
+    if legacy:
+        stores[""] = legacy
+    else:
+        stores.pop("", None)
+    set_setting(db, SEEN_IN_MAINTAINERR, stores)
     return left
 
 
@@ -236,8 +314,8 @@ class Passes:
             if engine(self.db) != "studio":
                 raise ValueError("Kometa draws overlays now, so this pass didn't run")
             style, style_id, values = library_style_for(self.settings, self.db, job.library)
-            excluded = await maintainerr_excluded(self.maintainerr, server, library_key, self.db)
             keys = job.rating_keys if job.rating_keys is not None else await library_titles(server, library_key)
+            excluded = await maintainerr_excluded(self.maintainerr, server, library_key, self.db, set(keys))
         job.total = len(keys)
         counts: Counter[str] = Counter()
         for start in range(0, len(keys), CHUNK):
