@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Restore** puts a WebP original back at its own size. Restore converted WebP through the 1000×1500 render copy, so a WebP poster or Kometa WebP backup came back stretched.
+
 ## [0.1.0-beta.1] - 2026-12-10
 
 ### Changed

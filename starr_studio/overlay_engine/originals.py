@@ -73,6 +73,18 @@ class OriginalsStore:
         _write_atomic(folder / "current", path.name.encode())
         return Original(rating_key, path, digest)
 
+    def for_plex(self, original: Original) -> bytes:
+        """The original as JPEG or PNG for Plex, at its own size. WebP (and any other format) becomes PNG."""
+        data = original.path.read_bytes()
+        if data.startswith((b"\xff\xd8", b"\x89PNG")):
+            return data
+        with Image.open(original.path) as source:
+            has_alpha = source.mode in ("RGBA", "LA") or (source.mode == "P" and "transparency" in source.info)
+            converted = source.convert("RGBA" if has_alpha else "RGB")
+        out = io.BytesIO()
+        converted.save(out, "PNG")
+        return out.getvalue()
+
     def working_copy(self, original: Original) -> bytes:
         """The original as a 1000x1500 PNG (stretched, as render_poster does), cached next to it."""
         path = original.path.with_name(f"work-{original.sha256[:16]}.png")

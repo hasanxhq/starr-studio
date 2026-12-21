@@ -128,6 +128,22 @@ def test_restore_puts_the_original_back(ctx, fake):
     assert go(ctx, ["4635"])[0].kind == "draw" and len(list((ctx.originals.root / "4635").glob("?" * 16 + ".jpg"))) == 1
 
 
+def test_restore_keeps_a_webp_originals_size(ctx, fake):
+    """Plex takes JPEG or PNG, so a WebP original is converted; it must keep the original's size, not the 1000×1500 render copy."""
+    buf = BytesIO()
+    Image.new("RGB", (400, 600), (30, 160, 60)).save(buf, "WEBP")
+    webp = buf.getvalue()
+    ctx.kometa_backups.mkdir()
+    (ctx.kometa_backups / "4635.webp").write_bytes(webp)
+    go(ctx, ["4635"])
+    assert ctx.originals.current("4635").path.suffix == ".webp"
+    [outcome] = run(restore(ctx, ["4635"]))
+    assert (outcome.kind, outcome.done) == ("restore", True)
+    restored = Image.open(BytesIO(fake.uploads[-1][1]))
+    assert restored.format == "PNG" and restored.size == (400, 600)
+    assert near(restored.convert("RGB").getpixel((200, 300)), (30, 160, 60))
+
+
 def test_restore_leaves_someone_elses_poster_alone(ctx, fake):
     go(ctx, ["4635"])
     theirs = overlay_poster((200, 30, 30))
