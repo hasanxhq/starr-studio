@@ -57,6 +57,17 @@ def test_bad_rating_key(tmp_path, key):
         store.current(key)
 
 
+def test_for_plex_keeps_jpeg_and_png_and_converts_webp_at_original_size(tmp_path):
+    store = OriginalsStore(tmp_path)
+    jpeg = store.add("1", image_bytes("JPEG", size=(40, 60)))
+    assert store.for_plex(jpeg) == jpeg.path.read_bytes()
+    png = store.add("2", image_bytes("PNG", size=(40, 60)))
+    assert store.for_plex(png) == png.path.read_bytes()
+    webp = store.add("3", image_bytes("WEBP", size=(40, 60)))
+    converted = Image.open(io.BytesIO(store.for_plex(webp)))
+    assert (converted.format, converted.size) == ("PNG", (40, 60))
+
+
 def test_working_copy_is_poster_sized_and_cached(tmp_path):
     store = OriginalsStore(tmp_path)
     original = store.add("1", image_bytes("JPEG"))

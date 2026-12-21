@@ -224,9 +224,7 @@ async def _restore_one(ctx: Context, rating_key: str, *, dry_run: bool) -> Outco
         return Outcome(rating_key, title, "unchanged", "Plex already shows another poster, so it was left alone.", False)
     if dry_run:
         return Outcome(rating_key, title, "restore", "The original poster would go back.", False)
-    data = original.path.read_bytes()
-    if not data.startswith((b"\xff\xd8", b"\x89PNG")):  # Plex takes JPEG or PNG; a WebP backup goes up as its PNG working copy
-        data = ctx.originals.working_copy(original)
+    data = ctx.originals.for_plex(original)  # JPEG/PNG as kept; WebP converted at the original size, not the render copy
     thumb = await upload_poster(ctx.server, rating_key, data)
     _mark_restored(ctx, rating_key, thumb)
     log.info("Overlay engine: restored %s (%s)", title, rating_key)
