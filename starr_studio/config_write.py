@@ -28,9 +28,9 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import MarkedYAMLError, YAMLError
 
 from . import backups
-from .config_items import ItemProblem, apply_item
+from .config_items import ItemProblem, apply_item, read_item
 from .kometa_config import write_atomic
-from .kometa_files import mask_secrets, unmask_secrets
+from .kometa_files import mask_secrets, restore_masked_values, unmask_secrets
 from .settings import Settings
 
 VALIDATE_TIMEOUT = 180.0
@@ -386,8 +386,14 @@ class ConfigWriter:
         current = path.read_bytes()
         if file_hash(current) != base_hash:
             raise SaveRefused(409, f"{relative} changed on disk since you opened it. Reload it to see the new version.", path=relative)
+        decoded = current.decode("utf-8")
+        if value is not None and not create:
+            try:
+                value = restore_masked_values(value, read_item(decoded, section, name))
+            except ItemProblem:
+                pass  # apply_item reports a missing item
         try:
-            text = apply_item(current.decode("utf-8"), section, name, value, create=create, rename=rename)
+            text = apply_item(decoded, section, name, value, create=create, rename=rename)
         except ItemProblem as problem:
             raise SaveRefused(problem.status, problem.message, path=relative) from None
         return await self.save([Edit(relative, text, base_hash)], reason)

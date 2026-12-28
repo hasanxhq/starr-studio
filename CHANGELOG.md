@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Ready-made Remove** no longer drops Studio's record of a collection when Plex refuses the delete (the collection has no Studio label on the re-check). The collection stays listed as kept, so it can be tried again.
+- **The collection and overlay form** no longer sends tokens, API keys or URL credentials to the browser. Saving the form with those fields left masked keeps the values already in the file.
+
 ## [0.1.0-beta.1] - 2026-12-10
 
 ### Changed

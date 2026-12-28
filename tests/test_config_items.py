@@ -133,6 +133,26 @@ def make_client(tmp_path, kometa):
     return TestClient(create_app(settings, static_dir=tmp_path / "no-static"), client=("127.0.0.1", 50000))
 
 
+def test_item_get_masks_secrets_and_save_keeps_them(tmp_path, kometa):
+    path = kometa / "config" / "Heroes.yml"
+    path.write_text(FILE.replace('    summary: "Everything Heroes: in release order."\n', '    summary: "Everything Heroes: in release order."\n    token: super-secret-token\n    url_poster: https://example.com/p.jpg?apikey=poster-secret\n'))
+    with make_client(tmp_path, kometa) as client:
+        item = client.get("/api/v1/config/item", params={"path": "Heroes.yml", "section": "collections", "name": "Heroes"}).json()
+        assert item["value"]["token"] == "••••"
+        assert "super-secret-token" not in str(item["value"])
+        assert "poster-secret" not in str(item["value"])
+        saved = client.post(
+            "/api/v1/config/item",
+            json={"path": "Heroes.yml", "base_hash": item["hash"], "section": "collections", "name": "Heroes", "value": item["value"] | {"sync_mode": "sync"}},
+        )
+    assert saved.status_code == 200 and saved.json()["validation"]["ok"]
+    text = path.read_text()
+    assert "token: super-secret-token" in text
+    assert "apikey=poster-secret" in text
+    assert "sync_mode: sync" in text
+    assert "••••" not in text
+
+
 def test_editing_an_item_through_the_api(tmp_path, kometa):
     with make_client(tmp_path, kometa) as client:
         item = client.get("/api/v1/config/item", params={"path": "Heroes.yml", "section": "collections", "name": "Heroes"}).json()
