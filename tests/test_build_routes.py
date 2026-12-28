@@ -307,3 +307,24 @@ def test_removal_plex_refuses_is_blocked_not_removed(root, monkeypatch):
         assert result["remove"] == []
         assert [b["title"] for b in result["blocked"]] == ["Studio Chart"]
         assert col.rows(db, "Movies", "basic")
+
+
+def test_removal_plex_refuses_without_the_studio_label_keeps_the_row(root):
+    client, plex, _ = make_client(root)
+    with client:
+        wait_for_flags(client)
+        db = client.app.state.db
+        with db:
+            col.mark_present(db, "Movies", [col.Pick(col.Ref("basic", "", "Studio Chart"), "Studio Chart", "Studio Chart")])
+        # The label index still lists it, but the collection's own labels no longer include Studio.
+        plex.COLLECTION_META["104"]["Label"] = [{"id": 33517, "tag": "Kometa"}]
+        result = client.post(
+            "/api/v1/libraries/Movies/build",
+            json={"ready_made": {"add": [], "remove": [{"category": "basic", "block": "", "key": "Studio Chart"}]}, "collections": []},
+        ).json()
+        assert result["remove"] == []
+        assert [b["title"] for b in result["blocked"]] == ["Studio Chart"]
+        assert "Studio label" in result["blocked"][0]["reason"]
+        assert col.rows(db, "Movies", "basic")
+        assert plex.deletions == []
+        assert any(c["title"] == "Studio Chart" for c in plex.COLLECTIONS["1"])
