@@ -509,6 +509,8 @@ async def apply_ready_made_removals(
             try:
                 if reason := await delete_studio_collection(server, library_key, item["title"], labelled):
                     log.info("Didn't delete %r from Plex: %s", item["title"], reason)
+                    kept.append({"title": item["title"], "reason": reason})
+                    continue
             except (PlexUnavailable, PlexNotFound) as error:
                 log.warning("Couldn't delete %r from Plex: %s", item["title"], error)
                 kept.append({"title": item["title"], "reason": str(error)})

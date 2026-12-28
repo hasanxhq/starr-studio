@@ -493,7 +493,7 @@ async def config_item(path: str, section: str, name: str, writer: Writer) -> dic
         value = read_item(text, section, name)
     except ItemProblem as problem:
         raise HTTPException(problem.status, problem.message) from None
-    return {"path": opened["path"], "hash": opened["hash"], "section": section, "name": name, "value": value, "kind": schema_kind(text, path)}
+    return {"path": opened["path"], "hash": opened["hash"], "section": section, "name": name, "value": mask_mapping(value), "kind": schema_kind(text, path)}
 
 
 @router.post("/config/item")

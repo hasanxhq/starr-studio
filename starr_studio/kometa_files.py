@@ -614,13 +614,19 @@ def restore_masked_values(values: dict, current: dict) -> dict:
     restored: dict = {}
     for key, value in values.items():
         cur = current.get(key) if isinstance(current, dict) else None
-        if isinstance(value, dict):
-            restored[key] = restore_masked_values(value, cur if isinstance(cur, dict) else {})
-        elif isinstance(cur, str) and isinstance(value, str) and _mask_data(cur, key) == value:
-            restored[key] = cur
-        else:
-            restored[key] = value
+        restored[key] = _restore_masked_value(value, cur, key)
     return restored
+
+
+def _restore_masked_value(value: Any, current: Any, key: str | None) -> Any:
+    if isinstance(value, dict):
+        return restore_masked_values(value, current if isinstance(current, dict) else {})
+    if isinstance(value, list):
+        held = current if isinstance(current, list) else []
+        return [_restore_masked_value(item, held[i] if i < len(held) else None, None) for i, item in enumerate(value)]
+    if isinstance(current, str) and isinstance(value, str) and _mask_data(current, key) == value:
+        return current
+    return value
 
 
 def settings_defaults(kometa_root: Path | None) -> dict[str, Any]:

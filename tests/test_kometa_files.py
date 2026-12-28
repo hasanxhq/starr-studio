@@ -37,3 +37,10 @@ def test_restore_masked_values_accepts_a_new_secret():
     sent = {"plex": {"token": "brand-new"}}
     restored = restore_masked_values(sent, current)
     assert restored["plex"]["token"] == "brand-new"
+
+
+def test_restore_masked_values_keeps_secrets_in_lists():
+    current = {"urls": ["https://example.com/p.jpg?apikey=poster-secret"]}
+    sent = mask_mapping(current)
+    restored = restore_masked_values(sent, current)
+    assert restored == current
